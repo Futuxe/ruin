@@ -1,1 +1,5 @@
-Package { name: "fold", entry: "fold.main" }
+Package {
+    name: "fold"
+    src: "."
+    entry: "fold.main"
+}

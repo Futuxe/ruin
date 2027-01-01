@@ -9,6 +9,7 @@ string type_name(Type t) {
         case Type::boolean: return "bool";
         case Type::str: return "str";
         case Type::buffer: return "buffer";
+        case Type::bytes: return "bytes";
         default: return "void";
     }
 }
@@ -50,7 +51,7 @@ class Parser {
     }
     Token name() {
         static const std::unordered_set<string> reserved = {
-            "import", "fn", "agent", "state", "capacity", "let", "var", "buffer",
+            "import", "fn", "agent", "state", "capacity", "let", "var", "buffer", "bytes",
             "if", "else", "while", "return", "true", "false", "u64", "bool", "str"
         };
         auto t = peek();
@@ -136,8 +137,9 @@ class Parser {
     Node statement(int level) {
         auto t = peek();
         if (eat("let") || eat("var")) return binding(t);
-        if (eat("buffer")) {
+        if (eat("buffer") || eat("bytes")) {
             Node n{Op::buffer, name()};
+            n.annotation = t.text == "bytes" ? Type::bytes : Type::buffer;
             need("[");
             n.args.push_back({Op::value, size()});
             need("]"); need(";");

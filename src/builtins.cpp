@@ -61,9 +61,33 @@ Value Lower::call(const Node &n) {
         uses.insert("strings");
         return temp(Type::number, "(uint64_t)strlen(" + s + ")");
     }
+    if (name == "read_into" || name == "write_from") {
+        bool input = name == "read_into";
+        arity(n, input ? 1 : 2);
+        if (a[0].op != Op::value || a[0].tok.kind != Kind::word)
+            fail(a[0].tok.at, "E326", "expected the name of a bytes buffer");
+        auto b = lookup(a[0].tok);
+        if (b.value.type != Type::bytes)
+            fail(a[0].tok.at, "E326", "expected a bytes buffer");
+        auto cap = to_string(b.count);
+        if (input) {
+            uses.insert("input");
+            auto count = temp(Type::number, "fread(" + b.value.code + ", 1, " + cap + ", stdin)");
+            line("if (ferror(stdin)) " + trap(t, "R109", "stdin read failed"));
+            return count;
+        }
+        uses.insert("output");
+        uses.insert("bytes");
+        auto size = expect(a[1], Type::number);
+        line("if (" + size + " > " + cap + ") " + trap(t, "R101", "output exceeds buffer length"));
+        line("if (fwrite(" + b.value.code + ", 1, (size_t)" + size + ", stdout) != " + size +
+             ") " + trap(t, "R104", "stdout write failed"));
+        return {Type::unit, ""};
+    }
     if (name == "read_byte") {
         arity(n, 0);
         uses.insert("read");
+        uses.insert("input");
         return temp(Type::number, "rj_read(" + site(t) + ")");
     }
     if (name == "write_byte") {
@@ -72,7 +96,8 @@ Value Lower::call(const Node &n) {
         uses.insert("bytes");
         auto b = expect(a[0], Type::number);
         line("if (" + b + " > 255) " + trap(t, "R106", "byte must fit in 0..255"));
-        line("if (putchar((int)" + b + ") == EOF) " + trap(t, "R104", "stdout write failed"));
+        uses.insert("put");
+        line("if (RJ_PUT((int)" + b + ") == EOF) " + trap(t, "R104", "stdout write failed"));
         return {Type::unit, ""};
     }
     if (name == "send" || name == "try_send" || name == "pending" || name == "discard" ||

@@ -64,7 +64,7 @@ class Ruin(unittest.TestCase):
 
     def test_examples(self):
         cases = {"hello": "Hello, Ruin!", "agents": "24\n42", "squares": "49",
-                 "gcd": "usage: gcd NUMBER NUMBER", "copy": ""}
+                 "gcd": "usage: gcd NUMBER NUMBER", "copy": "", "block_copy": ""}
         for file in EXAMPLES.glob("*.rj"):
             with self.subTest(file=file.name):
                 self.cli("fmt", "--check", file)
@@ -149,6 +149,24 @@ class Ruin(unittest.TestCase):
         self.assertEqual(self.cli("run", self.file, "--speed").stdout.strip(), b"42")
         self.cli("build", self.file, "--speed", "--size", status=2)
         self.cli("build", self.file, "--speed", "--emit-c", status=2)
+
+    def test_bulk_copy(self):
+        for size in (0, 1, 16383, 16384, 16385, 65537):
+            with self.subTest(length=size):
+                data = random.Random(size).randbytes(size)
+                p = self.cli("run", EXAMPLES / "block_copy.rj", "--speed", data=data)
+                self.assertEqual(p.stdout, data)
+
+    def test_byte_buffers(self):
+        body = "fn main(){bytes a[2];a[1]=255;print(a[0]);print(a[1]);print(len(a));}"
+        self.assertEqual(self.output(body), "0\n255\n2\n")
+        self.error("fn main(){bytes a[1];a[0]=256;}", "R106", True)
+        self.error("fn main(){bytes a[1];write_from(a,2);}", "R101", True)
+        self.error("fn main(){bytes a[1];print(a[2]);}", "R101", True)
+        self.error("fn main(){buffer a[1];write_from(a,1);}", "E326")
+        self.error("fn main(){bytes a[1];buffer b[4096];}", "E308")
+        src = self.put("fn main(){bytes a[12];buffer b[3];}")
+        self.assertEqual(json.loads(self.cli("check", src, "--resources").stdout)["buffer_bytes"], 36)
 
     def test_binary_stdio(self):
         payload = bytes(range(256)) * 30

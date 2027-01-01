@@ -71,7 +71,7 @@ string Lower::expect(const Node &n, Type type) {
 
 string Lower::element(const Node &n) {
     auto b = lookup(n.tok);
-    if (b.value.type != Type::buffer) fail(n.tok.at, "E305", "indexing requires a buffer");
+    if (!b.count) fail(n.tok.at, "E305", "indexing requires a buffer");
     auto index = expect(n.args[0], Type::number);
     line("if (" + index + " >= " + to_string(b.count) + ") " +
          trap(n.tok, "R101", "buffer index out of bounds"));
@@ -83,7 +83,7 @@ Value Lower::expr(const Node &n) {
     if (n.op == Op::value) {
         if (n.tok.kind != Kind::word || op == "true" || op == "false") return literal(n.tok);
         auto v = lookup(n.tok).value;
-        if (v.type == Type::buffer) fail(n.tok.at, "E305", "use an index or len(buffer)");
+        if (v.type == Type::buffer || v.type == Type::bytes) fail(n.tok.at, "E305", "use an index or len(buffer)");
         return v;
     }
     if (n.op == Op::index) return temp(Type::number, element(n));
@@ -147,17 +147,20 @@ bool Lower::statements(const vector<Node> &block, bool scoped) {
         }
         case Op::buffer: {
             auto count = number(n.args[0].tok);
-            if (count > (32768 - local_bytes) / 8) fail(t.at, "E308", "exceeds 4096 buffer elements per function");
-            local_bytes += count * 8;
+            bool bytes = n.annotation == Type::bytes;
+            uint64_t width = bytes ? 1 : 8;
+            if (count > (32768 - local_bytes) / width)
+                fail(t.at, "E308", "exceeds 32768 local buffer bytes per function");
+            local_bytes += count * width;
             string id = "v_" + t.text;
-            bind(t, {{Type::buffer, id}, true, count});
-            line("uint64_t " + id + "[" + to_string(count) + "] = {0};");
+            bind(t, {{n.annotation, id}, true, count});
+            line(string(bytes ? "uint8_t " : "uint64_t ") + id + "[" + to_string(count) + "] = {0};");
             break;
         }
         case Op::assign: {
             auto b = lookup(t);
             if (!b.writable) fail(t.at, "E309", "immutable '" + t.text + "', declare it with var to assign");
-            if (b.value.type == Type::buffer) fail(t.at, "E305", "assign to a buffer element");
+            if (b.count) fail(t.at, "E305", "assign to a buffer element");
             auto rhs = expect(n.args[0], b.value.type);
             line(b.value.code + " = " + rhs + ";");
             break;
@@ -165,6 +168,8 @@ bool Lower::statements(const vector<Node> &block, bool scoped) {
         case Op::store: {
             auto dest = element(n);
             auto value = expect(n.args[1], Type::number);
+            if (lookup(t).value.type == Type::bytes)
+                line("if (" + value + " > 255) " + trap(t, "R106", "byte must fit in 0..255"));
             line(dest + " = " + value + ";");
             break;
         }
@@ -234,7 +239,7 @@ void Lower::function(const Decl &d) {
 
 Compilation Lower::generate(const vector<Decl> &program, const vector<string> &files, bool machine, bool check) {
     static const std::set<string> builtins = {
-        "print", "write", "assert", "argc", "arg", "parse_u64", "len", "read_byte", "write_byte",
+        "print", "write", "assert", "argc", "arg", "parse_u64", "len", "read_byte", "write_byte", "read_into", "write_from",
         "send", "try_send", "pending", "discard", "step", "drain"
     };
     string prototypes;
@@ -280,7 +285,7 @@ Compilation Lower::generate(const vector<Decl> &program, const vector<string> &f
     line(uses.count("args") ? "int main(int argc, char **argv) {" : "int main(void) {");
     ++indent;
     if (uses.count("args")) line("rj_argc = argc; rj_argv = argv;");
-    if (uses.count("read") || uses.count("bytes")) line("rj_binary();");
+    if (uses.count("input") || uses.count("bytes")) line("rj_binary();");
     line("f_main();");
     if (!agents.empty())
         line("if (rj_ready()) " + trap(main.name, "R103", "messages pending at exit, drain or discard them"));

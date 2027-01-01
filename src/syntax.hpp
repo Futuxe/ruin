@@ -2,7 +2,7 @@
 #include "ruin.hpp"
 
 namespace rj {
-enum class Type { unit, number, boolean, str, buffer };
+enum class Type { unit, number, boolean, str, buffer, bytes };
 string type_name(Type type);
 uint64_t number(const Token &t);
 string unquote(const Token &t);

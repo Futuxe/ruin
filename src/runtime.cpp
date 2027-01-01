@@ -2,7 +2,15 @@
 
 namespace rj {
 string runtime(const vector<string> &files, bool machine, const std::set<string> &uses) {
-    string c = R"C(#include <stdint.h>
+    string c;
+    // Ruin executes all stream operations on one thread. Use the same libc
+    // buffers without a per-byte lock where POSIX unlocked I/O is available.
+    bool single = uses.count("read") || uses.count("put");
+    if (single) c += R"C(#if defined(__linux__) && !defined(_POSIX_C_SOURCE)
+#define _POSIX_C_SOURCE 200809L
+#endif
+)C";
+    c += R"C(#include <stdint.h>
 #include <stdbool.h>
 )C";
     if (uses.count("output")) c += "#include <inttypes.h>\n";
@@ -21,10 +29,18 @@ string runtime(const vector<string> &files, bool machine, const std::set<string>
             c += "    fprintf(stderr, \"%s:%d:%d: error[%s]: %s\\n\", ";
         c += "file, l, col, id, msg);\n    exit(4);\n}\n";
     }
-    if (uses.count("read") || uses.count("bytes")) {
+    if (single) c += R"C(#if defined(__linux__) && _POSIX_C_SOURCE >= 199506L
+#define RJ_GET getchar_unlocked
+#define RJ_PUT putchar_unlocked
+#else
+#define RJ_GET getchar
+#define RJ_PUT putchar
+#endif
+)C";
+    if (uses.count("input") || uses.count("bytes")) {
         c += "#ifdef _WIN32\n#include <io.h>\n#include <fcntl.h>\n#endif\n";
         c += "static void rj_binary(void) {\n#ifdef _WIN32\n";
-        if (uses.count("read")) c += "    _setmode(_fileno(stdin), _O_BINARY);\n";
+        if (uses.count("input")) c += "    _setmode(_fileno(stdin), _O_BINARY);\n";
         if (uses.count("bytes")) c += "    _setmode(_fileno(stdout), _O_BINARY);\n";
         c += "#endif\n}\n";
     }
@@ -43,7 +59,7 @@ static uint64_t rj_parse(const char *s, const char *file, int l, int col) {
 )C";
     if (uses.count("read")) c += R"C(
 static uint64_t rj_read(const char *file, int l, int col) {
-    int c = getchar();
+    int c = RJ_GET();
     if (c != EOF) return (uint64_t)c;
     if (ferror(stdin)) rj_error(file, l, col, "R109", "stdin read failed");
     return 256;

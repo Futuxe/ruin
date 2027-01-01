@@ -1,0 +1,8 @@
+fn main() {
+    bytes chunk[16384];
+    var n = read_into(chunk);
+    while n != 0 {
+        write_from(chunk, n);
+        n = read_into(chunk);
+    }
+}
