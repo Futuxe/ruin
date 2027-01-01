@@ -68,7 +68,28 @@ fn post(room: u64) -> bool {
     return true;
 }
 
+fn self_test() {
+    assert(initialize(":memory:"));
+    bytes text[32];
+    let size = put_str(text, 0, "test");
+    assert(save(1, text, size));
+    assert(recent(1, text, 0));
+    assert(advance() == 1i64);
+    assert(column(0, text) == 4i64);
+    assert(advance() == 0i64);
+    finish();
+    assert(recent(1, text, size));
+    assert(advance() == 1i64);
+    finish();
+    db_close();
+    print("Relay OK");
+}
+
 fn main() {
+    if arg(0) == "--self-test" {
+        self_test();
+        return;
+    }
     var path = "relay.db";
     if argc() > 0 {
         path = arg(0);

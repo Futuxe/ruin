@@ -13,9 +13,11 @@ void Lower::mark_reachable() {
     };
     auto walk = [&](auto &self, const vector<Node> &block) -> void {
         for (auto &n : block) {
+            if (n.annotation == Type::record) mark(n.annotation.name);
             if (n.op == Op::call || n.op == Op::discard) {
                 const auto &name = n.tok.text;
                 mark(name);
+                if (name == "parallel_map" && n.args.size() == 3) mark(n.args[2].tok.text);
                 if (!n.args.empty() && (name == "send" || name == "try_send" ||
                                        name == "pending" || name == "discard"))
                     mark(n.args.front().tok.text);
@@ -31,6 +33,8 @@ void Lower::mark_reachable() {
     while (!pending.empty()) {
         auto *d = pending.back();
         pending.pop_back();
+        if (d->result == Type::record) mark(d->result.name);
+        for (auto &p : d->params) if (p.type == Type::record) mark(p.type.name);
         walk(walk, d->body);
     }
 }
@@ -50,7 +54,8 @@ uint64_t Lower::unsigned_bound(const Node &v) {
 unsigned Lower::payload_width(const Decl &a) const {
     auto it = max_payload.find(a.name.text);
     if (!reads_payload.count(a.name.text) || it == max_payload.end()) return 0;
-    switch (a.params[0].type) {
+    switch (a.params[0].type.tag) {
+        case Type::record: return width(a.params[0].type);
         case Type::number:
             if (it->second <= UINT8_MAX) return 1;
             if (it->second <= UINT16_MAX) return 2;
@@ -65,8 +70,8 @@ unsigned Lower::payload_width(const Decl &a) const {
 // Sum each function's declared buffers, including mutually exclusive blocks.
 // Sibling calls run sequentially, so take their maximum. Main remains active
 // during dispatch, but handler sends never call another handler synchronously.
-uint64_t Lower::check_graph() {
-    struct Path { int depth; uint64_t bytes; };
+void Lower::check_graph(Compilation &result) {
+    struct Path { int depth; uint64_t bytes, heap; };
     std::set<string> active;
     std::map<string, Path> paths;
     std::function<Path(const Token &)> visit = [&](const Token &t) -> Path {
@@ -74,21 +79,30 @@ uint64_t Lower::check_graph() {
         if (active.size() >= 64) fail(t.at, "E314", "call chain exceeds 64 functions");
         if (paths.count(t.text)) return paths.at(t.text);
         active.insert(t.text);
-        Path longest{1, 0};
+        Path longest{1, 0, 0};
         for (auto &callee : calls[t.text]) {
             auto sub = visit(callee);
             longest.depth = std::max(longest.depth, 1 + sub.depth);
             longest.bytes = std::max(longest.bytes, sub.bytes);
+            longest.heap = std::max(longest.heap, sub.heap);
         }
         active.erase(t.text);
         if (longest.depth > 64) fail(t.at, "E314", "call chain exceeds 64 functions");
         longest.bytes += buffers.at(t.text);
+        if (lists[t.text] > UINT64_MAX - longest.heap) fail(t.at, "E336", "list byte limit overflow");
+        longest.heap += lists[t.text];
         return paths[t.text] = longest;
     };
-    for (auto &it : names) visit(it.second->name);
+    for (auto &it : names) if (!it.second->record) visit(it.second->name);
     auto bytes = paths.at("main").bytes;
-    for (auto *a : agents)
+    auto heap = paths.at("main").heap;
+    for (auto *a : agents) {
         bytes = std::max(bytes, buffers.at("main") + paths.at(a->name.text).bytes);
-    return bytes;
+        auto extra = paths.at(a->name.text).heap;
+        if (extra > UINT64_MAX - lists["main"]) fail(a->name.at, "E336", "list byte limit overflow");
+        heap = std::max(heap, lists["main"] + extra);
+    }
+    result.buffer_bytes = bytes;
+    result.list_bytes = heap;
 }
 }

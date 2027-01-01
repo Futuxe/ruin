@@ -1,0 +1,23 @@
+fn iterate(seed: u64) -> u64 {
+    var x = seed;
+    for i in 0..48 {
+        x = 4 * x * (65535 - x) / 65535;
+    }
+    return x;
+}
+
+fn main() {
+    let count = parse_u64(arg(0));
+    let workers = parse_u64(arg(1));
+    list data: u64 capacity 4194304;
+    assert(try_reserve(data, count));
+    for i in 0..count {
+        push(data, i % 65536);
+    }
+    parallel_map(data, workers, iterate);
+    var total = 0;
+    for i in 0..len(data) {
+        total = total + data[i];
+    }
+    print(total);
+}

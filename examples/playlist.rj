@@ -1,0 +1,22 @@
+struct Track {
+    title: str, seconds: u64
+}
+
+agent preview(t: Track) capacity 4 {
+    write(t.title);
+    write(" ");
+    print(t.seconds);
+}
+
+fn main() {
+    list playlist: Track capacity 32;
+    push(playlist, Track("North", 180));
+    push(playlist, Track("South", 240));
+    for i in 0..len(playlist) {
+        if playlist[i].seconds <= 200 {
+            send(preview, playlist[i]);
+        }
+    }
+    clear(playlist);
+    assert(drain(4));
+}

@@ -5,11 +5,19 @@ on:
     branches: [main]
     paths:
       - 'apps/**'
+      - 'bench/scaling.py'
+      - 'bench/history.py'
+      - 'bench/map.rj'
+      - 'bench/compare/map.rs'
       - 'src/**'
       - '.github/workflows/apps.yml'
   pull_request:
     paths:
       - 'apps/**'
+      - 'bench/scaling.py'
+      - 'bench/history.py'
+      - 'bench/map.rj'
+      - 'bench/compare/map.rs'
       - 'src/**'
       - '.github/workflows/apps.yml'
 permissions:
@@ -33,6 +41,13 @@ jobs:
         run: |
           python3 apps/build.py fetch
           python3 apps/test_fetch.py
+          python3 apps/build.py batch
+          python3 apps/build.py batch-check
+          python3 apps/test_batch.py
+      - name: Compare one and four workers against Rust and measure HTTP overlap
+        run: |
+          RUSTC="$(rustup which rustc)" python3 bench/scaling.py --rust --out build/scaling.json
+          python3 bench/history.py
       - name: Build and test Relay
         run: |
           gcc --version
@@ -44,3 +59,54 @@ jobs:
         run: |
           python3 apps/build.py player
           GDK_BACKEND=x11 xvfb-run -a python3 apps/test_player.py
+      - name: Package and smoke-test both Linux windows
+        run: |
+          python3 apps/package.py
+          python3 apps/package.py --light
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Relay-Linux
+          path: build/Relay-*.tar.gz
+          if-no-files-found: error
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            make mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-python
+            mingw-w64-ucrt-x86_64-gtk3 mingw-w64-ucrt-x86_64-sqlite3
+            mingw-w64-ucrt-x86_64-pkgconf
+      - name: Package and smoke-test Windows
+        shell: msys2 {0}
+        run: |
+          make -j2 CC=gcc CXX=g++
+          python apps/package.py
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Relay-Windows
+          path: build/Relay-*.zip
+          if-no-files-found: error
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Package and smoke-test macOS
+        run: |
+          brew install gtk+3 pkgconf sqlite
+          make -j2 CXX=clang++
+          PKG_CONFIG_PATH="$(brew --prefix sqlite)/lib/pkgconfig" python3 apps/package.py
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Relay-macOS
+          path: build/Relay-*.tar.gz
+          if-no-files-found: error

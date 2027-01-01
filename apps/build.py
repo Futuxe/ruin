@@ -7,6 +7,8 @@ import subprocess as sp
 
 ROOT = Path(__file__).resolve().parents[1]
 APPS = {
+    "batch": (["multi"], ["libcurl"]),
+    "batch-check": (["multi"], ["libcurl"]),
     "fetch": (["http"], ["libcurl"]),
     "player": (["player"], ["gtk+-3.0", "gstreamer-1.0"]),
     "relay-light": (["x11", "sqlite"], ["x11", "xft", "sqlite3"]),
@@ -26,22 +28,27 @@ def flags(packages):
         yield flag[2:]
 
 
+def build(app, output, force=False):
+    sources, packages = APPS[app]
+    compiler = ROOT / ("ruin.exe" if os.name == "nt" else "ruin")
+    folder = "relay" if app == "relay-light" else app
+    entry = "batch/check" if app == "batch-check" else f"{folder}/main"
+    cmd = [compiler, "build", f"apps/{entry}.rj", "--speed", "-o", output]
+    for name in sources:
+        cmd.extend(["--native", f"apps/native/{name}.c"])
+    cmd.extend(flags(packages))
+    if force:
+        cmd.append("--force")
+    sp.run(cmd, check=True, cwd=ROOT)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("app", choices=APPS)
     parser.add_argument("--force", action="store_true", help="replace an existing build output")
     args = parser.parse_args()
-    sources, packages = APPS[args.app]
-    compiler = ROOT / ("ruin.exe" if os.name == "nt" else "ruin")
     (ROOT / "build").mkdir(exist_ok=True)
-    folder = "relay" if args.app == "relay-light" else args.app
-    cmd = [compiler, "build", f"apps/{folder}/main.rj", "--speed", "-o", f"build/{args.app}"]
-    for name in sources:
-        cmd.extend(["--native", f"apps/native/{name}.c"])
-    cmd.extend(flags(packages))
-    if args.force:
-        cmd.append("--force")
-    sp.run(cmd, check=True, cwd=ROOT)
+    build(args.app, f"build/{args.app}", args.force)
 
 
 if __name__ == "__main__":

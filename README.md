@@ -1,4 +1,4 @@
-# Ruin 0.3.0
+# Ruin 0.4.0
 
 Ruin is an experimental, statically typed language for native programs with optional C library integration. Put a program in a `.rj` file, check it locally, then compile it with a C11 toolchain. The executable runs without Ruin installed.
 

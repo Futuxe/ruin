@@ -169,8 +169,144 @@ class Ruin(unittest.TestCase):
         self.error('fn main(){fail("stop");print(1);}', "E307")
         self.cli("check", self.put('fn stop()->u64{fail("stop");}fn main(){}'))
 
+    def test_structs(self):
+        src = """fn swap(p:Pair)->Pair{return Pair(p.y,p.x);}
+        struct Pair{x:u64,y:u64,}
+        fn main(){var p:Pair=Pair(1,2);let q=swap(p);p=Pair(3,4);
+        print(q.x);print(swap(q).x);print(p.y);}"""
+        self.assertEqual(self.output(src), "2\n1\n4\n")
+        formatted = self.cli("fmt", self.file).stdout
+        self.assertIn(b"swap(q).x", formatted)
+        self.cli("fmt", "--check", self.put(formatted))
+
+    def test_struct_errors(self):
+        for src, error in [
+            ("struct X{a:u64,a:str} fn main(){}", "E334"),
+            ("struct X{x:X} fn main(){}", "E334"),
+            ("fn f(a:Unknown){}fn main(){}", "E333"),
+            ("struct main{a:str}", "E317"),
+            ("struct X{a:u64}extern fn f(p:X);fn main(){}", "E331"),
+            ("struct X{a:u64}extern fn f()->X;fn main(){}", "E331"),
+            ("struct X{a:u64}fn main(){print(X(1));}", "E304"),
+            ("struct X{a:u64}fn main(){print(X(1)==X(1));}", "E304"),
+            ("struct X{a:u64}fn main(){print(X(1).b);}", "E335"),
+            ("fn main(){print(1.x);}", "E335"),
+            ("struct X{a:u64}struct Y{a:u64}fn main(){let a:X=Y(1);}", "E304"),
+            ("struct X{a:u64}fn main(){let x=X(true);}", "E304"),
+            ("struct X{a:u64}fn main(){let x=X();}", "E320"),
+        ]:
+            with self.subTest(source=src):
+                self.error(src, error)
+
+    def test_record_mailboxes(self):
+        src = """struct Msg{n:u64,flag:bool}
+        agent a(x:Msg)capacity 2{if x.flag{print(x.n);send(b,x);}}
+        agent b(x:Msg)capacity 1{print(20);}
+        fn main(){var p=Msg(10,true);send(a,p);p=Msg(12,false);send(a,p);
+        assert(step());assert(drain(2));}"""
+        self.assertEqual(self.output(src), "10\n20\n")
+        self.assertEqual(json.loads(self.cli("check", self.file, "--resources").stdout)["payload_bytes"], 32)
+        src = """struct Msg{n:u64}agent a(x:Msg)capacity 3{print(1);}
+        fn main(){send(a,Msg(2));assert(drain(LIMIT));}"""
+        for limit in ("1", "3"):
+            self.assertEqual(self.output(src.replace("LIMIT", limit)), "1\n")
+
+    def test_list_growth(self):
+        src = """fn main(){list a:u64 capacity 101;assert(reserved(a)==0);
+        assert(try_reserve(a,5));assert(reserved(a)==5);
+        for i in 0..101{assert(try_push(a,i));}
+        assert(!try_push(a,99));assert(!try_reserve(a,102));assert(reserved(a)==101);
+        for i in 0..len(a){assert(a[i]==i);}
+        drop_last(a);push(a,a[42]);print(a[100]);clear(a);assert(len(a)==0);
+        assert(reserved(a)==101);
+        list b:bool capacity 8; push(b,true);b[0]=try_push(b,false);
+        assert(b[0]&&!b[1]);list c:str capacity 1;push(c,"yes");print(c[0]);}"""
+        self.assertEqual(self.output(src), "42\nyes\n")
+
+    def test_list_cleanup(self):
+        src = """struct Row{n:i64}
+        fn get(n:u64)->Row{
+            list outer:Row capacity 2;push(outer,Row(-5));
+            for i in 0..n{list inner:Row capacity 1;push(inner,outer[0]);
+                if i==0{continue;}if i==1&&n==2{break;}
+                if i==1{return inner[0];}
+            }
+            return Row(-2);
+        }
+        fn main(){list xs:Row capacity 100;
+            for i in 0..100{push(xs,get(i));}
+            xs[1]=xs[99];print(xs[1].n);print(xs[2].n);print(xs[3].n);}"""
+        self.assertEqual(self.output(src), "-5\n-2\n-5\n")
+        report = json.loads(self.cli("check", self.file, "--resources").stdout)
+        self.assertEqual(report["list_bytes"], 824)
+        self.cli("check", self.file, "--max-list-bytes", "824")
+        self.assertIn(b"E337", self.cli("check", self.file, "--max-list-bytes", "823", status=1).stderr)
+
+    def test_list_errors(self):
+        for body, error in [
+            ("list x:u64 capacity 0;", "E204"),
+            ("list x:Bad capacity 1;", "E333"),
+            ("list x:u64 capacity 18446744073709551615;", "E336"),
+            ("list x:u64 capacity 1;push(x,true);", "E304"),
+            ("list x:u64 capacity 1;let y=x;", "E305"),
+            ("list x:u64 capacity 1;x[0]=false;", "E304"),
+            ("buffer a[1];push(a,2);", "E326"),
+            ("list x:u64 capacity 1;print(x[0]);", "R101"),
+            ("list x:u64 capacity 1;drop_last(x);", "R101"),
+            ("list x:u64 capacity 1;push(x,1);push(x,2);", "R112"),
+        ]:
+            with self.subTest(body=body):
+                self.error("fn main(){"+body+"}", error, error.startswith("R"))
+        src = "fn main(){list a:u64 capacity 2;push(a,1);for i in 0..len(a){clear(a);print(a[i]);}}"
+        self.assertIn(b"R101", self.cli("run", self.put(src), "--speed", status=4).stderr)
+
+    def test_no_list_runtime(self):
+        src = "struct U{n:u64}fn unused(){list a:U capacity 2;push(a,U(1));}fn main(){print(1);}"
+        c = self.cli("build", self.put(src), "--emit-c").stdout
+        for symbol in (b"rj_list", b"realloc", b"free(", b"struct r_U"):
+            self.assertNotIn(symbol, c)
+
+    def test_parallel_map(self):
+        src = """fn main(){
+            list xs:u64 capacity 5000;parallel_map(xs,2,work);
+            for i in 0..4099{push(xs,i);}
+            parallel_map(xs,parse_u64(arg(0)),work);
+            for i in 0..len(xs){assert(xs[i]==work(i));}
+            buffer ys[3];ys[1]=100;process(ys);assert(ys[1]==work(100));print(len(xs));
+        }
+        fn process(xs:buffer){parallel_map(xs,32,work);}
+        fn work(x:u64)->u64{var n=x;for i in 0..8{n=(n*n+17)%65537;}
+            if n==0{return 1;}return n;}"""
+        self.put(src)
+        for option in ("--size", "--speed"):
+            for workers in ("1", "4"):
+                p = self.cli("run", self.file, option, "--", workers)
+                self.assertEqual(p.stdout.strip(), b"4099")
+        for workers in ("0", "33", "18446744073709551615"):
+            self.assertIn(b"R113", self.cli("run", self.file, "--", workers, status=4).stderr)
+
+    def test_parallel_kernel_restrictions(self):
+        for signature, error in [
+            ("extern fn f(x:u64)->u64;", "E338"),
+            ("fn f(x:u64)->bool{return true;}", "E338"),
+            ("fn f(x:u64)->u64{print(1);return x;}", "E339"),
+            ("fn f(x:u64)->u64{return x/x;}", "E339"),
+            ("fn f(x:u64)->u64{return x%0;}", "E339"),
+            ("fn f(x:u64)->u64{while true{}return 1;}", "E339"),
+            ("fn f(x:u64)->u64{return argc();}", "E339"),
+            ("fn f(x:u64)->u64{list a:u64 capacity 2;return x;}", "E339"),
+        ]:
+            with self.subTest(signature=signature):
+                self.error(signature+"fn main(){buffer b[1];parallel_map(b,2,f);}", error)
+        self.error("fn main(){list a:bool capacity 1;parallel_map(a,2,f);}", "E326")
+        src = """fn f(x:u64)->u64{return x;}fn dead(){buffer b[1];parallel_map(b,2,f);}
+            fn main(){}"""
+        emitted = self.cli("build", self.put(src), "--emit-c").stdout
+        for word in (b"pthread", b"rj_map", b"beginthreadex", b"f_f("):
+            self.assertNotIn(word, emitted)
+
     def test_examples(self):
-        cases = {"hello": "Hello, Ruin!", "agents": "24\n42", "squares": "49",
+        cases = {"playlist": "North 180", "hello": "Hello, Ruin!", "agents": "24\n42", "squares": "49",
                  "gcd": "usage: gcd NUMBER NUMBER", "copy": "", "block_copy": "",
                  "temperatures": "-20 C = -4 F\n-10 C = 14 F\n0 C = 32 F\n10 C = 50 F\n20 C = 68 F"}
         for file in EXAMPLES.glob("*.rj"):
@@ -677,7 +813,7 @@ class Ruin(unittest.TestCase):
         self.assertEqual(bad.read_bytes(), b"fn main(")
 
     def test_cli_errors(self):
-        self.assertIn(b"0.3.0", self.cli("--version").stdout)
+        self.assertIn(b"0.4.0", self.cli("--version").stdout)
         self.assertIn(b"build", self.cli("--help").stdout)
         for args in [("build",), ("fmt", "x.rj", "--check", "--write"), ("check", "x.c"),
                      ("run", "-o", "x"), ("unknown",), ("build", "x.rj", "-o")]:

@@ -4,13 +4,22 @@
 #include <utility>
 
 namespace rj {
-enum class Type { unit, number, integer, boolean, str, buffer, bytes };
+struct Type {
+    enum Tag { unit, number, integer, boolean, str, buffer, bytes, record, sequence };
+    Tag tag;
+    string name;
+    Type(Tag kind, string id = {}) : tag(kind), name(std::move(id)) {}
+    bool operator==(Tag other) const { return tag == other; }
+    bool operator!=(Tag other) const { return tag != other; }
+    bool operator==(const Type &other) const { return tag == other.tag && name == other.name; }
+    bool operator!=(const Type &other) const { return !(*this == other); }
+};
 string type_name(Type type);
 uint64_t number(const Token &t);
 string unquote(const Token &t);
 
 enum class Op {
-    value, call, index, binary, unary,
+    value, call, index, field, list, binary, unary,
     bind, buffer, assign, store, branch, loop, range, control, result, discard
 };
 struct Node;
@@ -32,7 +41,7 @@ struct Decl {
     Type result = Type::unit;
     uint64_t capacity = 0;
     vector<Node> states{}, body{};
-    bool external = false;
+    bool external = false, record = false;
     bool agent() const { return capacity != 0; }
     bool main() const { return name.text == "main"; }
 };
@@ -41,7 +50,8 @@ vector<Decl> parse(const vector<Token> &tokens, vector<Token> *imports = nullptr
 vector<Decl> load_program(const string &entry, vector<string> &files);
 struct Compilation {
     string code, native_prototypes;
-    uint64_t buffer_bytes = 0, message_slots = 0, payload_bytes = 0;
+    bool threaded = false;
+    uint64_t list_bytes = 0, buffer_bytes = 0, message_slots = 0, payload_bytes = 0;
     size_t reachable = 0, agents = 0;
 };
 Compilation compile(const vector<Decl> &program, const vector<string> &files, bool machine, bool check, bool speed);

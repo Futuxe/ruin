@@ -15,6 +15,23 @@ string runtime(const vector<string> &files, bool machine, const std::set<string>
 )C";
     if (uses.count("output")) c += "#include <inttypes.h>\n";
     if (uses.count("strings")) c += "#include <string.h>\n";
+    if (uses.count("list")) c += R"C(#include <stdlib.h>
+struct rj_list { void *data; uint64_t len, cap; };
+)C";
+    if (uses.count("grow")) c += R"C(static bool rj_grow(struct rj_list *v, uint64_t need, uint64_t limit, size_t width) {
+    if (need <= v->cap) return true;
+    if (need > limit) return false;
+    uint64_t next = v->cap > limit / 2 ? limit : v->cap * 2;
+    if (next < 4) next = limit < 4 ? limit : 4;
+    if (next < need) next = need;
+    if (next > SIZE_MAX / width) return false;
+    void *p = realloc(v->data, (size_t)next * width);
+    if (!p) return false;
+    v->data = p;
+    v->cap = next;
+    return true;
+}
+)C";
     if (uses.count("error")) c += "#include <stdio.h>\n#include <stdlib.h>\n";
     c += "\n";
     if (uses.count("args")) c += "static int rj_argc;\nstatic char **rj_argv;\n";

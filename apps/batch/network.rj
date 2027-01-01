@@ -1,0 +1,7 @@
+extern fn net_open() -> bool;
+extern fn net_start(slot: u64, url: str) -> bool;
+extern fn net_poll(timeout_ms: u64) -> i64;
+extern fn net_status(slot: u64) -> i64;
+extern fn net_read(slot: u64, dst: bytes) -> i64;
+extern fn net_cancel(slot: u64) -> bool;
+extern fn net_close();

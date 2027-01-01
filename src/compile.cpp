@@ -3,11 +3,12 @@
 
 namespace rj {
 string ctype(Type t) {
-    switch (t) {
+    switch (t.tag) {
         case Type::number: return "uint64_t";
         case Type::integer: return "int64_t";
         case Type::boolean: return "bool";
         case Type::str: return "const char *";
+        case Type::record: return "struct r_" + t.name;
         default: return "void";
     }
 }
@@ -88,16 +89,16 @@ string Lower::expect(const Node &n, Type type) {
 
 string Lower::element(const Node &n) {
     auto b = lookup(n.tok);
-    if (b.count.empty()) fail(n.tok.at, "E305", "indexing requires a buffer");
+    if (b.count.empty()) fail(n.tok.at, "E305", "indexing requires an array or list");
     auto index = expect(n.args[0], Type::number);
     auto mark = code.size();
     line("if (" + index + " >= " + b.count + ") " +
-         trap(n.tok, "R101", "buffer index out of bounds"));
-    if (range && range->index == index) {
+         trap(n.tok, "R101", b.value.type == Type::sequence ? "list index out of bounds" : "buffer index out of bounds"));
+    if (range && b.value.type != Type::sequence && range->index == index) {
         range->capacities.insert(b.count);
         range->checks.emplace_back(mark, code.size());
     }
-    return b.value.code + "[" + index + "]";
+    return b.data() + "[" + index + "]";
 }
 
 Value Lower::checked_math(const Token &t, const string &x, const string &y) {
@@ -113,10 +114,11 @@ Value Lower::expr(const Node &n) {
         auto v = lookup(n.tok).value;
         if (current->agent() && current->params[0].name.text == op)
             reads_payload.insert(current->name.text);
-        if (v.type == Type::buffer || v.type == Type::bytes) fail(n.tok.at, "E305", "use an index or len(buffer)");
+        if (array_type(v.type) || v.type == Type::sequence) fail(n.tok.at, "E305", "use an index or len(name)");
         return v;
     }
-    if (n.op == Op::index) return temp(Type::number, element(n));
+    if (n.op == Op::index) return temp(lookup(n.tok).item, element(n));
+    if (n.op == Op::field) return field(n);
     if (n.op == Op::call) {
         auto v = call(n);
         if (v.type == Type::unit) fail(n.tok.at, "E306", "this call produces no value");
@@ -141,6 +143,7 @@ Value Lower::expr(const Node &n) {
     }
     if (op == "==" || op == "!=") {
         auto left = expr(lhs);
+        if (left.type == Type::record) fail(n.tok.at, "E304", "compare individual fields");
         auto right = expect(rhs, left.type);
         if (left.type == Type::str) {
             uses.insert("strings");
@@ -172,12 +175,14 @@ Value Lower::expr(const Node &n) {
 
 bool Lower::statements(const vector<Node> &block, bool scoped) {
     if (scoped) scopes.emplace_back();
+    size_t base = owned.size();
     bool returned = false;
     for (const auto &n : block) {
         auto &t = n.tok;
         if (returned) fail(t.at, "E307", "unreachable statement after control transfer");
         switch (n.op) {
         case Op::bind: {
+            validate_type(n.annotation, t);
             bool state = n.args[0].tok.text == "state";
             if (state && n.args[1].op != Op::value)
                 fail(t.at, "E303", "state initializer must be a scalar literal");
@@ -189,6 +194,7 @@ bool Lower::statements(const vector<Node> &block, bool scoped) {
             line(string(state ? "static " : "") + ctype(v.type) + " " + id + " = " + v.code + ";");
             break;
         }
+        case Op::list: declare_list(n); break;
         case Op::buffer: {
             auto count = number(n.args[0].tok);
             bool bytes = n.annotation == Type::bytes;
@@ -211,7 +217,7 @@ bool Lower::statements(const vector<Node> &block, bool scoped) {
         }
         case Op::store: {
             auto dest = element(n);
-            auto value = expect(n.args[1], Type::number);
+            auto value = expect(n.args[1], lookup(t).item);
             if (lookup(t).value.type == Type::bytes)
                 line("if (" + value + " > 255) " + trap(t, "R106", "byte must fit in 0..255"));
             line(dest + " = " + value + ";");
@@ -224,10 +230,12 @@ bool Lower::statements(const vector<Node> &block, bool scoped) {
         case Op::result:
             if (current->result == Type::unit) {
                 if (!n.args.empty()) fail(t.at, "E311", "this function returns no value");
+                release(0);
                 line("return;");
             } else {
                 if (n.args.empty()) fail(t.at, "E311", "expected return value");
                 auto value = expect(n.args[0], current->result);
+                release(0);
                 line("return " + value + ";");
             }
             returned = true;
@@ -249,7 +257,8 @@ bool Lower::statements(const vector<Node> &block, bool scoped) {
             break;
         }
         case Op::control:
-            if (!loops) fail(t.at, "E327", t.text + " requires an enclosing loop");
+            if (loop_bases.empty()) fail(t.at, "E327", t.text + " requires an enclosing loop");
+            release(loop_bases.back());
             line(t.text + ";");
             returned = true;
             break;
@@ -271,9 +280,9 @@ bool Lower::statements(const vector<Node> &block, bool scoped) {
             line("for (" + ctype(start.type) + " " + id + " = " + first.code + "; " +
                  id + " < " + end.code + "; ++" + id + ") {");
             ++indent;
-            ++loops;
+            loop_bases.push_back(owned.size());
             statements(n.blocks->body);
-            --loops;
+            loop_bases.pop_back();
             --indent;
             line("}");
             range = outer;
@@ -296,9 +305,9 @@ bool Lower::statements(const vector<Node> &block, bool scoped) {
             else code.insert(mark, string(indent * 4, ' ') + "for (;;) {\n");
             ++indent;
             if (!simple) line("if (!" + test + ") break;");
-            ++loops;
+            loop_bases.push_back(owned.size());
             statements(n.blocks->body);
-            --loops;
+            loop_bases.pop_back();
             --indent;
             line("}");
             accelerate(n, mark);
@@ -307,13 +316,15 @@ bool Lower::statements(const vector<Node> &block, bool scoped) {
         default: throw std::logic_error("unexpected statement");
         }
     }
+    if (!returned) release(base);
+    owned.resize(base);
     if (scoped) scopes.pop_back();
     return returned;
 }
 
 void Lower::function(const Decl &d) {
     current = &d;
-    local_bytes = 0;
+    local_bytes = list_bytes = 0;
     serial = 0;
     scopes.emplace_back();
     for (const auto &p : d.params) {
@@ -330,6 +341,7 @@ void Lower::function(const Decl &d) {
     statements(d.states, false);
     bool returns = statements(d.body);
     buffers[d.name.text] = local_bytes;
+    lists[d.name.text] = list_bytes;
     if (!returns && d.result != Type::unit) fail(d.name.at, "E312", "missing return on some path");
     --indent;
     line("}\n");
@@ -341,6 +353,7 @@ Compilation Lower::generate(const vector<Decl> &program, const vector<string> &f
     static const std::set<string> builtins = {
         "print", "write", "assert", "fail", "argc", "arg", "parse_u64", "parse_i64", "to_i64", "to_u64", "len", "read_byte", "write_byte", "read_into", "write_from",
         "copy_bytes", "fill_bytes", "put_str", "find_byte",
+        "parallel_map", "push", "try_push", "try_reserve", "reserved", "clear", "drop_last",
         "send", "try_send", "pending", "discard", "step", "drain"
     };
     string prototypes;
@@ -348,17 +361,18 @@ Compilation Lower::generate(const vector<Decl> &program, const vector<string> &f
     for (auto &d : program) {
         auto &t = d.name;
         if (builtins.count(t.text) || !names.emplace(t.text, &d).second)
-            fail(t.at, "E315", "function or agent name already used: " + t.text);
+            fail(t.at, "E315", "declaration name already used: " + t.text);
         if (d.capacity > 1048576) fail(t.at, "E316", "exceeds 1048576 message slots per agent");
         has_agents |= d.agent();
     }
     if (!names.count("main")) fail({}, "E317", "add an entry point: fn main() {}");
     auto &main = *names.at("main");
-    if (main.external || main.agent() || main.params.size() || main.result != Type::unit)
+    if (main.record || main.external || main.agent() || main.params.size() || main.result != Type::unit)
         fail(main.name.at, "E317", "entry point must be fn main() without a result");
     mark_reachable();
+    prototypes = records(program, check);
     for (auto &d : program) {
-        if (!live.count(d.name.text)) continue;
+        if (d.record || !live.count(d.name.text)) continue;
         if (d.agent()) {
             if (d.capacity > 1048576 - result.message_slots)
                 fail(d.name.at, "E316", "exceeds 1048576 reachable message slots");
@@ -372,6 +386,7 @@ Compilation Lower::generate(const vector<Decl> &program, const vector<string> &f
         }
     }
     for (auto &d : program) {
+        if (d.record) continue;
         emitting = !check && live.count(d.name.text);
         if (emitting) function(d);
         else {
@@ -382,7 +397,7 @@ Compilation Lower::generate(const vector<Decl> &program, const vector<string> &f
             saved.swap(uses);
         }
     }
-    result.buffer_bytes = check_graph();
+    check_graph(result);
     result.reachable = live.size();
     result.agents = agents.size();
     vector<Mailbox> boxes;
@@ -406,6 +421,8 @@ Compilation Lower::generate(const vector<Decl> &program, const vector<string> &f
     --indent;
     line("}");
     result.code = runtime(files, machine, uses) + prototypes + "\n";
+    result.threaded = !kernels.empty();
+    if (result.threaded) result.code += parallel_runtime();
     result.code += scheduler(boxes, uses.count("discard"), forwards, uses.count("partial"));
     result.code += code;
     return result;

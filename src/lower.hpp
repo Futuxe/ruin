@@ -5,7 +5,14 @@
 
 namespace rj {
 struct Value { Type type; string code; };
-struct Binding { Value value; bool writable; string count{}; };
+struct Binding {
+    Value value;
+    bool writable;
+    string count{};
+    Type item = Type::number;
+    string limit{};
+    string data() const;
+};
 
 string ctype(Type type);
 string signature(const Decl &d);
@@ -29,7 +36,19 @@ class Lower {
     bool forwards = false;
     uint64_t unsigned_bound(const Node &value);
     unsigned payload_width(const Decl &agent) const;
-    std::map<string, uint64_t> buffers;
+    std::map<string, uint64_t> buffers, lists;
+    vector<string> owned;
+    vector<size_t> loop_bases;
+    void release(size_t base);
+    void declare_list(const Node &n);
+    std::set<string> kernels, validated;
+    Value parallel_map(const Node &n);
+    string parallel_runtime() const;
+    Value list_call(const Node &n);
+    Value field(const Node &n);
+    void validate_type(const Type &type, const Token &where);
+    string records(const vector<Decl> &program, bool check);
+    unsigned width(const Type &type) const;
     bool emitting = true, has_agents = false;
     const bool speed;
     bool machine_errors = false;
@@ -45,8 +64,8 @@ class Lower {
     void accelerate(const Node &n, size_t mark, const string &first = {}, const string &end = {});
     const Decl *current = nullptr;
     string code;
-    int indent = 0, serial = 0, loops = 0;
-    uint64_t local_bytes = 0;
+    int indent = 0, serial = 0;
+    uint64_t local_bytes = 0, list_bytes = 0;
 
     void line(const string &text);
     string site(const Token &t);
@@ -64,7 +83,7 @@ class Lower {
     Value agent_call(const Node &n);
     bool statements(const vector<Node> &block, bool scoped = true);
     void function(const Decl &d);
-    uint64_t check_graph();
+    void check_graph(Compilation &result);
     void mark_reachable();
 public:
     explicit Lower(bool optimize) : speed(optimize) {}

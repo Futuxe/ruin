@@ -20,10 +20,14 @@ Value Lower::call(const Node &n) {
     auto &t = n.tok;
     auto &name = t.text;
     auto &a = n.args;
+    if (name == "parallel_map") return parallel_map(n);
+    if (name == "try_push" || name == "push" || name == "clear" ||
+        name == "drop_last" || name == "try_reserve" || name == "reserved") return list_call(n);
     if (name == "print" || name == "write") {
         arity(n, 1);
         uses.insert("output");
         auto v = expr(a[0]);
+        if (v.type == Type::record) fail(t.at, "E304", "print individual fields");
         bool nl = name == "print";
         string io;
         if (v.type == Type::number || v.type == Type::integer) {
@@ -97,6 +101,7 @@ Value Lower::call(const Node &n) {
         if (a[0].op == Op::value && a[0].tok.kind == Kind::word &&
             a[0].tok.text != "true" && a[0].tok.text != "false") {
             auto b = lookup(a[0].tok);
+            if (b.value.type == Type::sequence) return temp(Type::number, b.count);
             if (!b.count.empty()) return {Type::number, b.count};
         }
         auto s = expect(a[0], Type::str);
@@ -185,7 +190,7 @@ Value Lower::call(const Node &n) {
     if (d.main()) fail(t.at, "E322", "main cannot be called");
     if (d.agent()) fail(t.at, "E322", "use send(" + name + ", value) for an agent");
     arity(n, d.params.size());
-    calls[current->name.text].push_back(t);
+    if (!d.record) calls[current->name.text].push_back(t);
     string args;
     for (size_t i = 0; i < a.size(); ++i) {
         if (i) args += ", ";
@@ -195,6 +200,7 @@ Value Lower::call(const Node &n) {
             args += b.value.code + ", " + b.count;
         } else args += expect(a[i], type);
     }
+    if (d.record) return temp(d.result, "(" + ctype(d.result) + "){" + args + "}");
     return temp(d.result, (d.external ? "rj_native_" : "f_") + name + "(" + args + ")");
 }
 

@@ -18,11 +18,11 @@ string format(const vector<Token> &tokens) {
         if (s == "}") --indent;
         if (!trailing && ((pending && s != "else") || s == "}" || comment)) newline();
         if (!out.empty() && out.back() == '\n') {
-            if (!indent && (s == "fn" || s == "agent" || (s == "extern" && prev == "}")) && (prev == "}" || prev == ";")) out += '\n';
+            if (!indent && (s == "struct" || s == "fn" || s == "agent" || (s == "extern" && prev == "}")) && (prev == "}" || prev == ";")) out += '\n';
             out.append(indent * 4, ' ');
         } else if (!out.empty()) {
             bool tight = s == ";" || s == "," || s == ":" || s == ")" ||
-                         s == "]" || s == "[" || s == ".." || prev == ".." || prefix_minus || prev == "(" || prev == "[" || prev == "!";
+                         s == "]" || s == "[" || s == "." || prev == "." || s == ".." || prev == ".." || prefix_minus || prev == "(" || prev == "[" || prev == "!";
             if (s == "(" && prev != "if" && prev != "while" && prev != "return" && prev != "in" &&
                 !prev.empty() && (prev[0] == '_' || (prev[0] >= 'a' && prev[0] <= 'z') ||
                                   (prev[0] >= 'A' && prev[0] <= 'Z'))) tight = true;

@@ -30,6 +30,16 @@ fn save(room: u64, data: bytes, n: u64) -> bool {
 }
 
 fn recent(room: u64, query: bytes, n: u64) -> bool {
+    if n == 0 {
+        if !prepare("SELECT body FROM relay WHERE room=? ORDER BY id DESC LIMIT 80") {
+            return false;
+        }
+        if bind_int(1, room) {
+            return true;
+        }
+        finish();
+        return false;
+    }
     if !prepare("SELECT body FROM (SELECT id,body FROM relay WHERE room=? ORDER BY id DESC LIMIT 512) WHERE instr(lower(body),lower(?))>0 ORDER BY id DESC LIMIT 80") {
         return false;
     }

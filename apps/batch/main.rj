@@ -1,0 +1,62 @@
+import "network.rj";
+
+fn wait_for(count: u64) -> bool {
+    var remaining = count;
+    while remaining > 0 {
+        let completed = net_poll(250);
+        if completed < 0i64 {
+            return false;
+        }
+        remaining = remaining - to_u64(completed);
+    }
+    return true;
+}
+
+fn download(offset: u64, count: u64) -> bool {
+    for i in 0..count {
+        if !net_start(i, arg(offset + i)) {
+            return false;
+        }
+        if offset == 1 && !wait_for(1) {
+            return false;
+        }
+    }
+    if offset == 0 && !wait_for(count) {
+        return false;
+    }
+    // Validate the entire batch before emitting any response bytes.
+    for i in 0..count {
+        let code = net_status(i);
+        if code < 200i64 || code >= 300i64 {
+            return false;
+        }
+    }
+    bytes data[32768];
+    for i in 0..count {
+        let size = net_read(i, data);
+        if size < 0i64 || !net_cancel(i) {
+            return false;
+        }
+        write_from(data, to_u64(size));
+    }
+    return true;
+}
+
+fn main() {
+    var offset = 0;
+    if arg(0) == "--serial" {
+        offset = 1;
+    }
+    let count = argc() - offset;
+    if count == 0 || count > 8 {
+        fail("usage: batch [--serial] URL [URL ...] (1 to 8 URLs)");
+    }
+    if !net_open() {
+        fail("Cannot open HTTP client.");
+    }
+    let ok = download(offset, count);
+    net_close();
+    if !ok {
+        fail("Batch failed. Check URL, HTTP status, timeout and 32768-byte response limit.");
+    }
+}

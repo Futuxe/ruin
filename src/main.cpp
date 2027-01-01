@@ -5,13 +5,13 @@
 #include <random>
 
 namespace rj {
-static constexpr const char *usage = R"(Ruin 0.3.0
+static constexpr const char *usage = R"(Ruin 0.4.0
   ruin check FILE.rj [--resources] [--json]
   ruin build FILE.rj [-o PATH] [--size | --speed] [--force] [--emit-c] [--json]
   ruin run FILE.rj [--size | --speed] [--json] [-- ARGS...]
   ruin fmt FILE.rj [--check | --write] [--json]
   ruin --help | --version
-check, build and run accept --max-buffer-bytes N.
+check, build and run accept --max-buffer-bytes N and --max-list-bytes N.
 Native builds accept repeated --native FILE.c, --include DIR, --lib-dir DIR and --link NAME.
 Diagnostics go to stderr. CC selects one C11 compiler executable.
 )";
@@ -43,7 +43,7 @@ struct Options {
     vector<string> args, files, native, includes, libraries;
     bool machine = false, size = false, speed = false, emit = false, force = false;
     bool check = false, replace = false, resources = false;
-    uint64_t budget = UINT64_MAX;
+    uint64_t budget = UINT64_MAX, list_budget = UINT64_MAX;
 };
 
 [[noreturn]] static void invalid(string message) {
@@ -86,11 +86,11 @@ static void parse_args(Options &o, int argc, char **argv) {
             }
         }
         else if (s == "--resources" && o.cmd == "check") o.resources = true;
-        else if (s == "--max-buffer-bytes" && o.cmd != "fmt") {
-            if (++i == argc) invalid("expected a byte count after --max-buffer-bytes");
+        else if ((s == "--max-buffer-bytes" || s == "--max-list-bytes") && o.cmd != "fmt") {
+            if (++i == argc) invalid("expected a byte count after " + s);
             string value = argv[i];
             auto end = value.data() + value.size();
-            auto parsed = std::from_chars(value.data(), end, o.budget);
+            auto parsed = std::from_chars(value.data(), end, s == "--max-list-bytes" ? o.list_budget : o.budget);
             if (parsed.ec != std::errc{} || parsed.ptr != end)
                 invalid("expected an unsigned byte count");
         }
@@ -145,12 +145,17 @@ static int driver(Options &o) {
     if (result.buffer_bytes > o.budget)
         fail({}, "E330", "declared buffer bound " + to_string(result.buffer_bytes) +
              " bytes exceeds limit " + to_string(o.budget));
+    if (result.list_bytes > o.list_budget)
+        fail({}, "E337", "declared list bound " + to_string(result.list_bytes) +
+             " bytes exceeds limit " + to_string(o.list_budget));
     if (o.resources) {
         std::cout << "{\"files\":" << o.files.size() << ",\"declarations\":" << program.size()
                   << ",\"reachable\":" << result.reachable << ",\"agents\":" << result.agents
                   << ",\"message_slots\":" << result.message_slots
                   << ",\"payload_bytes\":" << result.payload_bytes
-                  << ",\"buffer_bytes\":" << result.buffer_bytes << "}\n";
+                  << ",\"buffer_bytes\":" << result.buffer_bytes;
+        if (result.list_bytes) std::cout << ",\"list_bytes\":" << result.list_bytes;
+        std::cout << "}\n";
     }
     if (o.cmd == "check") return 0;
     if (!o.emit && !result.native_prototypes.empty() && o.native.empty())
@@ -180,6 +185,9 @@ static int driver(Options &o) {
     if (!o.emit) {
         auto log = temp.path / "errors.txt";
         auto args = backend_args(o.size, o.speed);
+#ifndef _WIN32
+        if (result.threaded) args.push_back("-pthread");
+#endif
         if (!o.native.empty()) {
             // Give each translation unit the same prototypes. The generated
             // program also carries its declarations for standalone --emit-c.
@@ -225,7 +233,7 @@ static int diagnose(const Options &o, const Error &e) {
 
 int main(int argc, char **argv) {
     if (argc == 2 && std::string(argv[1]) == "--help") { std::cout << rj::usage; return 0; }
-    if (argc == 2 && std::string(argv[1]) == "--version") { std::cout << "ruin 0.3.0\n"; return 0; }
+    if (argc == 2 && std::string(argv[1]) == "--version") { std::cout << "ruin 0.4.0\n"; return 0; }
     rj::Options options;
     try {
         rj::parse_args(options, argc, argv);

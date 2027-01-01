@@ -4,13 +4,15 @@
 
 namespace rj {
 string type_name(Type t) {
-    switch (t) {
+    switch (t.tag) {
         case Type::number: return "u64";
         case Type::integer: return "i64";
         case Type::boolean: return "bool";
         case Type::str: return "str";
         case Type::buffer: return "buffer";
         case Type::bytes: return "bytes";
+        case Type::record: return t.name;
+        case Type::sequence: return "list";
         default: return "void";
     }
 }
@@ -52,7 +54,7 @@ class Parser {
     }
     Token name() {
         static const std::unordered_set<string> reserved = {
-            "import", "extern", "fn", "agent", "state", "capacity", "let", "var", "buffer", "bytes",
+            "struct", "list", "import", "extern", "fn", "agent", "state", "capacity", "let", "var", "buffer", "bytes",
             "if", "else", "while", "for", "in", "break", "continue", "i64", "return", "true", "false", "u64", "bool", "str"
         };
         auto t = peek();
@@ -66,7 +68,9 @@ class Parser {
         if (eat("i64")) return Type::integer;
         if (eat("bool")) return Type::boolean;
         if (eat("str")) return Type::str;
-        fail(peek().at, "E203", "expected type u64, i64, bool or str");
+        if (peek().kind == Kind::word && peek().text != "bytes" && peek().text != "buffer")
+            return {Type::record, name().text};
+        fail(peek().at, "E203", "expected u64, i64, bool, str or a struct name");
     }
     Token size() {
         Token n = peek();
@@ -120,6 +124,11 @@ class Parser {
         if (++terms > 256) fail(peek().at, "E206", "split this expression into bindings");
         if (++depth > 64) fail(peek().at, "E206", "expression nesting exceeds 64");
         Node left = primary();
+        if (eat(".")) {
+            Node n{Op::field, name()};
+            n.args.push_back(std::move(left));
+            left = std::move(n);
+        }
         int count = 0;
         while (precedence(peek().text) >= min) {
             if (++count > 64) fail(peek().at, "E206", "split this operator chain");
@@ -144,6 +153,15 @@ class Parser {
     Node statement(int level) {
         auto t = peek();
         if (eat("let") || eat("var")) return binding(t);
+        if (eat("list")) {
+            Node n{Op::list, name()};
+            need(":");
+            n.annotation = type();
+            need("capacity");
+            n.args.push_back({Op::value, size()});
+            need(";");
+            return n;
+        }
         if (eat("buffer") || eat("bytes")) {
             Node n{Op::buffer, name()};
             n.annotation = t.text == "bytes" ? Type::bytes : Type::buffer;
@@ -218,9 +236,23 @@ public:
             need(";");
         }
         while (peek().kind != Kind::end) {
+            if (eat("struct")) {
+                Decl d{name()};
+                d.record = true;
+                d.result = {Type::record, d.name.text};
+                need("{");
+                do {
+                    auto id = name();
+                    need(":");
+                    d.params.push_back({id, type()});
+                } while (eat(",") && peek().text != "}");
+                need("}");
+                result.push_back(std::move(d));
+                continue;
+            }
             bool external = eat("extern");
             bool agent = !external && eat("agent");
-            if (!agent && !eat("fn")) fail(peek().at, "E200", "expected 'fn' or 'agent'");
+            if (!agent && !eat("fn")) fail(peek().at, "E200", "expected 'struct', 'fn' or 'agent'");
             Decl d{name()};
             d.external = external;
             need("(");

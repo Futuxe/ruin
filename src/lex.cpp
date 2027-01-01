@@ -102,7 +102,7 @@ vector<Token> lex(const string &s, size_t file) {
             take();
             kind = Kind::literal;
         } else {
-            if (string("(){}[],;:+-*/%!=<>").find(c) == string::npos &&
+            if (string("(){}[],;:.+-*/%!=<>").find(c) == string::npos &&
                 !((c == '&' || c == '|') && s[i] == c))
                 fail(at, "E100", "unexpected byte in source");
             if ((s[i] == '=' && string("!=<>").find(c) != string::npos) ||

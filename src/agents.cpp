@@ -35,6 +35,7 @@ static void rj_schedule(unsigned id) {
         auto width = agents[i].width;
         string id = to_string(i), name = d.name.text, cap = to_string(d.capacity);
         string q = "q_" + name, type = ctype(d.params[0].type);
+        string empty = d.params[0].type == Type::record ? "(" + type + "){0}" : "0";
         string stored = d.params[0].type == Type::number ? "uint" + to_string(width * 8) + "_t" : type;
         c += "static struct { unsigned ";
         if (width && !full) c += "first, ";
@@ -61,7 +62,7 @@ static void rj_schedule(unsigned id) {
             c += "    (void)turns;\n";
             c += "    unsigned count = " + q + ".used;\n";
             c += "    " + q + ".used = 0;\n";
-            string arg = width ? q + ".data[i]" : "0";
+            string arg = width ? q + ".data[i]" : empty;
             c += "    for (unsigned i = 0; i < count; ++i) f_" + name + "(" + arg + ");\n";
             return c + "    return true;\n}\n\n";
         }
@@ -74,7 +75,7 @@ static void rj_schedule(unsigned id) {
         }
         dispatch += "        --" + q + ".used;\n";
         if (multiple) dispatch += "        if (" + q + ".used) rj_schedule(" + id + ");\n";
-        dispatch += "        f_" + name + (width ? "(message);\n" : "(0);\n");
+        dispatch += "        f_" + name + "(" + (width ? "message" : empty) + ");\n";
         if (multiple) dispatch += "        break;\n    }\n";
     }
     c += "static bool rj_step(void) {\n    if (!rj_ready()) return false;\n";
@@ -103,7 +104,11 @@ static void rj_schedule(unsigned id) {
             c += "        left -= take;\n";
             c += "        " + q + ".first = start + take == " + cap + " ? 0 : start + take;\n";
             c += "    }\n";
-        } else c += "    for (unsigned i = 0; i < left; ++i) f_" + name + "(0);\n";
+        } else {
+            auto type = d.params[0].type;
+            string empty = type == Type::record ? "(" + ctype(type) + "){0}" : "0";
+            c += "    for (unsigned i = 0; i < left; ++i) f_" + name + "(" + empty + ");\n";
+        }
         return c + "    return !rj_ready();\n}\n\n";
     }
     return c + R"C(static bool rj_drain(uint64_t turns) {

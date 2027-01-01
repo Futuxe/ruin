@@ -1,0 +1,31 @@
+import "network.rj";
+
+fn main() {
+    assert(!net_start(0, arg(0)));
+    assert(net_open());
+    assert(!net_open());
+    assert(!net_start(8, arg(0)));
+    assert(net_start(0, arg(0)));
+    assert(!net_start(0, arg(0)));
+    assert(net_status(0) == 0i64);
+    assert(net_poll(12001) < 0i64);
+    assert(net_cancel(0));
+    assert(!net_cancel(0));
+    assert(net_poll(0) == 0i64);
+    assert(net_start(0, arg(0)));
+    while net_status(0) == 0i64 {
+        assert(net_poll(100) >= 0i64);
+    }
+    assert(net_status(0) == 200i64);
+    bytes small[1];
+    assert(net_read(0, small) < 0i64);
+    bytes large[8];
+    assert(net_read(0, large) == 2i64);
+    assert(large[0] == 111 && large[1] == 107);
+    assert(net_cancel(0));
+    assert(net_start(1, arg(0)));
+    net_close();
+    net_close();
+    assert(net_open());
+    net_close();
+}
