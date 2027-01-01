@@ -55,9 +55,9 @@ static void validate(const string &s, size_t file) {
     }
 }
 
-vector<Token> lex(const string &s, size_t file) {
+Tokens lex(const string &s, size_t file) {
     validate(s, file);
-    vector<Token> out;
+    Tokens out;
     size_t i = 0;
     Site pos{1, 1, file};
     auto take = [&]() {

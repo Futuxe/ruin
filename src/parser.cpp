@@ -37,16 +37,29 @@ static int precedence(const string &op) {
 }
 
 class Parser {
-    const vector<Token> &tokens;
+    Tokens &tokens;
+    bool preserve;
     size_t i = 0;
     int depth = 0, terms = 0;
+    // Lexing still completes first so error ordering and token limits are
+    // unchanged. Normal parsing releases whole deque blocks as the tree grows.
+    // Formatting needs the original tokens, including comments, after parsing.
+    void advance() {
+        if (preserve) ++i;
+        else tokens.pop_front();
+    }
+    Token take() {
+        auto t = preserve ? tokens[i] : std::move(tokens[i]);
+        advance();
+        return t;
+    }
     const Token &peek() {
-        while (tokens[i].kind == Kind::comment) ++i;
+        while (tokens[i].kind == Kind::comment) advance();
         return tokens[i];
     }
     bool eat(const string &s) {
         if (peek().text != s) return false;
-        ++i;
+        advance();
         return true;
     }
     void need(const string &s) {
@@ -60,7 +73,7 @@ class Parser {
         auto t = peek();
         if (t.kind != Kind::word || reserved.count(t.text))
             fail(t.at, "E201", "expected a name other than a keyword");
-        ++i;
+        advance();
         return t;
     }
     Type type() {
@@ -76,7 +89,7 @@ class Parser {
         Token n = peek();
         if (n.kind != Kind::number || !number(n))
             fail(n.at, "E204", "expected a positive literal capacity");
-        ++i;
+        advance();
         return n;
     }
     Node primary() {
@@ -89,7 +102,7 @@ class Parser {
         if (eat("!") || eat("-")) {
             if (t.text == "-" && (peek().kind == Kind::number || peek().kind == Kind::signed_number)) {
                 t.kind = Kind::signed_number;
-                t.text += tokens[i++].text;
+                t.text += take().text;
                 return {Op::value, t};
             }
             Node n{Op::unary, t};
@@ -98,7 +111,7 @@ class Parser {
         }
         if (t.kind == Kind::literal || t.kind == Kind::number || t.kind == Kind::signed_number ||
             t.text == "true" || t.text == "false") {
-            ++i;
+            advance();
             return {Op::value, t};
         }
         if (t.kind != Kind::word) fail(t.at, "E205", "expected an expression");
@@ -132,7 +145,7 @@ class Parser {
         int count = 0;
         while (precedence(peek().text) >= min) {
             if (++count > 64) fail(peek().at, "E206", "split this operator chain");
-            auto op = tokens[i++];
+            auto op = take();
             Node n{Op::binary, op};
             n.args.push_back(std::move(left));
             n.args.push_back(expression(precedence(op.text) + 1));
@@ -225,14 +238,14 @@ class Parser {
         return nodes;
     }
 public:
-    explicit Parser(const vector<Token> &input) : tokens(input) {}
+    Parser(Tokens &input, bool keep) : tokens(input), preserve(keep) {}
     vector<Decl> program(vector<Token> *imports) {
         vector<Decl> result;
         while (eat("import")) {
             auto path = peek();
             if (path.kind != Kind::literal) fail(path.at, "E210", "expected a quoted .rj path");
             if (imports) imports->push_back(path);
-            ++i;
+            advance();
             need(";");
         }
         while (peek().kind != Kind::end) {
@@ -281,7 +294,7 @@ public:
             }
             need("{");
             if (agent) {
-                while (peek().text == "state") d.states.push_back(binding(tokens[i++]));
+                while (peek().text == "state") d.states.push_back(binding(take()));
             }
             d.body = block(0);
             result.push_back(std::move(d));
@@ -290,7 +303,11 @@ public:
     }
 };
 
-vector<Decl> parse(const vector<Token> &tokens, vector<Token> *imports) {
-    return Parser(tokens).program(imports);
+vector<Decl> parse(Tokens &&tokens, vector<Token> &imports) {
+    return Parser(tokens, false).program(&imports);
+}
+
+void check_syntax(Tokens &tokens) {
+    Parser(tokens, true).program(nullptr);
 }
 }

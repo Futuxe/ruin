@@ -360,6 +360,27 @@ class Ruin(unittest.TestCase):
         for word in (b"pthread", b"rj_map", b"beginthreadex", b"f_f("):
             self.assertNotIn(word, emitted)
 
+    def test_token_lifetime(self):
+        # Exercise block boundaries, long owned strings and comment retention.
+        name = "long_function_name_" * 5
+        funcs = "".join(f"// note {i}\nfn {name}{i}(v:u64)->u64{{return v+{i};}}\n"
+                        for i in range(600))
+        src = funcs + f'fn main(){{print({name}0({name}599(3)));print(- // sign\n42);}}'
+        self.assertEqual(self.output(src), "602\n-42\n")
+        original = self.cli("build", self.file, "--emit-c").stdout
+        self.cli("fmt", self.file, "--write")
+        self.cli("fmt", self.file, "--check")
+        self.assertEqual(self.file.read_bytes().count(b"// note "), 600)
+        self.assertEqual(self.cli("run", self.file).stdout.splitlines(), [b"602", b"-42"])
+        self.assertIn(name.encode() + b"599", original)
+        self.assertNotIn(name.encode() + b"598", original)
+
+    def test_lexing_still_precedes_parsing(self):
+        bad = "fn main( {\n" + "// ignored\n" * 2048
+        self.assertEqual(self.error(bad + "@", "E100")["line"], 2050)
+        self.assertEqual(self.error(bad, "E201")["line"], 1)
+        self.error("//x\n" * 250001, "E104")
+
     def test_examples(self):
         cases = {"playlist": "North 180", "hello": "Hello, Ruin!", "agents": "24\n42", "squares": "49",
                  "gcd": "usage: gcd NUMBER NUMBER", "copy": "", "block_copy": "",

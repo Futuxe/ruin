@@ -2,7 +2,7 @@
 
 namespace rj {
 // Format the original token stream so comments, escapes and parentheses survive.
-string format(const vector<Token> &tokens) {
+string format(const Tokens &tokens) {
     string out, prev;
     int indent = 0;
     int line = -1;

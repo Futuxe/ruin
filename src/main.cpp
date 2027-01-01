@@ -117,8 +117,8 @@ static void parse_args(Options &o, int argc, char **argv) {
     if (o.emit && o.force && o.output.empty()) invalid("--force requires an output file");
 }
 
-static void format_source(const Options &o, const string &source, const vector<Token> &tokens) {
-    parse(tokens);
+static void format_source(const Options &o, const string &source, Tokens tokens) {
+    check_syntax(tokens);
     auto output = format(tokens);
     if (o.check) {
         if (source != output) fail({}, "E400", "formatting differs, run ruin fmt --write");

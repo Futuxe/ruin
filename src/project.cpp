@@ -57,7 +57,7 @@ class Loader {
             auto input = lex(source, id);
             tokens += input.size() - 1;
             if (tokens > 250000) fail(from, "E214", "project exceeds 250000 tokens");
-            auto decls = parse(input, &imports);
+            auto decls = parse(std::move(input), imports);
             for (auto &d : decls) {
                 if (id && d.main()) fail(d.name.at, "E215", "only the entry file can define main");
                 program.push_back(std::move(d));

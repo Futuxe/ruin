@@ -46,7 +46,8 @@ struct Decl {
     bool main() const { return name.text == "main"; }
 };
 
-vector<Decl> parse(const vector<Token> &tokens, vector<Token> *imports = nullptr);
+vector<Decl> parse(Tokens &&tokens, vector<Token> &imports);
+void check_syntax(Tokens &tokens);
 vector<Decl> load_program(const string &entry, vector<string> &files);
 struct Compilation {
     string code, native_prototypes;
@@ -55,5 +56,5 @@ struct Compilation {
     size_t reachable = 0, agents = 0;
 };
 Compilation compile(const vector<Decl> &program, const vector<string> &files, bool machine, bool check, bool speed);
-string format(const vector<Token> &tokens);
+string format(const Tokens &tokens);
 }
