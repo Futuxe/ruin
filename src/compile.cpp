@@ -22,7 +22,7 @@ string signature(const Decl &d) {
     return s + ")";
 }
 
-void Lower::line(const string &text) { if (emitting) code += string(4 * indent, ' ') + text + "\n"; }
+void Lower::line(const string &text) { if (emitting && !text.empty()) code += string(4 * indent, ' ') + text + "\n"; }
 string Lower::site(const Token &t) {
     if (!emitting) return {};
     uses.insert("error");
@@ -156,6 +156,38 @@ Value Lower::expr(const Node &n) {
     return temp(cmp ? Type::boolean : value.type, left + " " + op + " " + right);
 }
 
+// Keep hints local to small, straight-line scalar loops. Let the optimizer
+// handle calls, nested loops, short circuiting and potentially large bodies.
+static bool compact(const vector<Node> &nodes, unsigned &remaining) {
+    for (auto &n : nodes) {
+        if (!remaining) return false;
+        --remaining;
+        switch (n.op) {
+        case Op::value:
+        case Op::bind:
+        case Op::assign:
+        case Op::unary:
+            break;
+        case Op::binary:
+            if (n.tok.text == "&&" || n.tok.text == "||" ||
+                n.tok.text == "%" || n.tok.text == "/") return false;
+            break;
+        default: return false;
+        }
+        if (!compact(n.args, remaining)) return false;
+    }
+    return true;
+}
+
+static string loop_hint(const Node &loop) {
+    unsigned remaining = 20;
+    if (loop.blocks->body.empty() || !compact(loop.args, remaining) ||
+        !compact(loop.blocks->body, remaining)) return {};
+    return R"C(#if defined(RJ_SPEED) && defined(__clang__)
+#pragma clang loop unroll_count(8)
+#endif)C";
+}
+
 bool Lower::statements(const vector<Node> &block, bool scoped) {
     if (scoped) scopes.emplace_back();
     bool returned = false;
@@ -247,6 +279,7 @@ bool Lower::statements(const vector<Node> &block, bool scoped) {
             string id = "v_" + t.text;
             scopes.emplace_back();
             bind(t, {{start.type, id}, false});
+            if (emitting) line(loop_hint(n));
             line("for (" + ctype(start.type) + " " + id + " = " + first.code + "; " +
                  id + " < " + end.code + "; ++" + id + ") {");
             ++indent;
@@ -259,6 +292,7 @@ bool Lower::statements(const vector<Node> &block, bool scoped) {
             break;
         }
         case Op::loop: {
+            if (emitting) line(loop_hint(n));
             line("for (;;) {");
             ++indent;
             auto test = expect(n.args[0], Type::boolean);

@@ -37,8 +37,12 @@ def benchmark(tmp):
     os.environ["CC"] = CC
     package = tmp / "fold"
     shutil.copytree(HERE / "fold", package)
+    # Same emitted C and same -O3, without Ruin's optional speed hints.
+    raw = tmp / "unhinted.c"
+    invoke([str(ROOT / "ruin"), "build", "bench/compare/direct.rj", "--emit-c", "-o", str(raw)])
     compilers = {
         "ruin": [str(ROOT / "ruin"), "build", "bench/compare/direct.rj", "--speed"],
+        "unhinted": [CC, "-std=c11", "-O3", str(raw)],
         "c": [CC, "-std=c11", "-O3", "bench/compare/direct.c"],
         "rust": [RUSTC, "-C", "opt-level=3", "bench/compare/direct.rs"],
         "blood": ["blood", "build", "--release"],
@@ -59,7 +63,8 @@ def benchmark(tmp):
         for count in (0, 1, 257, 65537):
             invoke([dest, str(count)], expected=oracle(count))
         invoke([dest, str(COUNT)], expected=expected)
-        result = dict(version=version, flags=args[1:], first_build_ms=round(build, 3),
+        flags = [Path(arg).name if arg == str(raw) else arg for arg in args[1:]]
+        result = dict(version=version, flags=flags, first_build_ms=round(build, 3),
                       stripped_bytes=Path(dest).stat().st_size, run_ms=[], rss_kib=[])
         print("BUILD", name, json.dumps(result), flush=True)
         results[name] = result

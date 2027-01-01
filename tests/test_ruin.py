@@ -151,6 +151,16 @@ class Ruin(unittest.TestCase):
         self.cli("build", self.file, "--speed", "--size", status=2)
         self.cli("build", self.file, "--speed", "--emit-c", status=2)
 
+    def test_speed_loop_tails(self):
+        src = ROOT / "bench" / "compare" / "direct.rj"
+        dest = self.cwd / ("speed" + EXT)
+        self.cli("build", "--speed", src, "-o", dest)
+        for count in (0, 1, 7, 8, 9, 15, 16, 17, 127, 4099):
+            total = 1
+            for i in reversed(range(count)):
+                total = (total * 1664525 + i) % (1 << 64)
+            self.assertEqual(int(subprocess.check_output([dest, str(count)], timeout=15)), total)
+
     def test_bulk_copy(self):
         for size in (0, 1, 16383, 16384, 16385, 65537):
             with self.subTest(length=size):
