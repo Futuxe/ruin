@@ -1,4 +1,4 @@
-"""Exercise the actual GTK program under a private Linux Xvfb display."""
+"""Exercise each Relay renderer under a private Linux Xvfb display."""
 import json
 import os
 from pathlib import Path
@@ -88,7 +88,7 @@ def run(app, database, exercise):
 
 
 if __name__ == "__main__":
-    app = ROOT / "build" / ("relay-light" if "--light" in sys.argv else "relay")
+    app = ROOT / "build" / ("relay-gpu" if "--gpu" in sys.argv else "relay-light" if "--light" in sys.argv else "relay")
     with tempfile.TemporaryDirectory() as work:
         db = Path(work) / "messages.db"
         first = run(app, db, True)
@@ -100,7 +100,8 @@ if __name__ == "__main__":
         model = next(s.split(": ", 1)[-1] for s in Path("/proc/cpuinfo").read_text().splitlines()
                      if s.startswith("model name"))
         print("RELAY", json.dumps(dict(cpu=model, platform=platform.platform(), binary_bytes=app.stat().st_size,
-              name=app.name, xft=sp.check_output(["pkg-config", "--modversion", "xft"], text=True).strip(),
+              name=app.name, sdl=sp.check_output(["pkg-config", "--modversion", "sdl2"], text=True).strip() if "--gpu" in sys.argv else None,
+              xft=sp.check_output(["pkg-config", "--modversion", "xft"], text=True).strip(),
               gtk=sp.check_output(["pkg-config", "--modversion", "gtk+-3.0"], text=True).strip(),
               sqlite=sqlite3.sqlite_version, clock_ticks=os.sysconf("SC_CLK_TCK"), interaction=first,
               samples=samples, medians={k: statistics.median(s[k] for s in samples) for k in first})))

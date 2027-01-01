@@ -1,0 +1,65 @@
+import "tcp.rj";
+
+fn exchange(host: str, port: u64, message: str) -> bool {
+    bytes data[16384];
+    if len(message) == 0 || len(message) > len(data) || !tcp_start(0, host, port) {
+        return false;
+    }
+    let size = put_str(data, 0, message);
+    var sent = 0;
+    var received = 0;
+    var idle = 0;
+    while idle < 10 {
+        let writing = sent < size;
+        let ready = tcp_wait(0, writing, 500);
+        if ready < 0i64 {
+            return false;
+        }
+        idle = idle + 1;
+        if ready == 0i64 {
+            continue;
+        }
+        if writing {
+            let n = tcp_write(0, data, sent, size - sent);
+            if n < 0i64 {
+                return false;
+            }
+            if n > 0i64 {
+                sent = sent + to_u64(n);
+                idle = 0;
+            }
+        } else {
+            let n = tcp_read(0, data);
+            if n == -2 {
+                return true;
+            }
+            if n < 0i64 {
+                return false;
+            }
+            if n > 0i64 {
+                received = received + to_u64(n);
+                if received > 1048576 {
+                    return false;
+                }
+                write_from(data, to_u64(n));
+                idle = 0;
+            }
+        }
+    }
+    return false;
+}
+
+fn main() {
+    if argc() != 3 {
+        fail("usage: stream NUMERIC_IP PORT MESSAGE");
+    }
+    let port = parse_u64(arg(1));
+    if !tcp_open() {
+        fail("Could not initialize TCP.");
+    }
+    let ok = exchange(arg(0), port, arg(2));
+    tcp_shutdown();
+    if !ok {
+        fail("TCP error, idle limit or size limit exceeded.");
+    }
+}

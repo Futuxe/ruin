@@ -1,0 +1,7 @@
+extern fn tcp_open() -> bool;
+extern fn tcp_start(slot: u64, address: str, port: u64) -> bool;
+extern fn tcp_wait(slot: u64, writing: bool, ms: u64) -> i64;
+extern fn tcp_write(slot: u64, src: bytes, offset: u64, n: u64) -> i64;
+extern fn tcp_read(slot: u64, dst: bytes) -> i64;
+extern fn tcp_close(slot: u64);
+extern fn tcp_shutdown();
