@@ -5,7 +5,7 @@
 
 namespace rj {
 struct Value { Type type; string code; };
-struct Binding { Value value; bool writable; uint64_t count = 0; };
+struct Binding { Value value; bool writable; string count{}; };
 
 string ctype(Type type);
 string signature(const Decl &d);
@@ -48,6 +48,7 @@ class Lower {
     Value expr(const Node &n);
     Value checked_math(const Token &t, const string &x, const string &y);
     string expect(const Node &n, Type type);
+    Binding array(const Node &n, Type type);
     string element(const Node &n);
     Value call(const Node &n);
     Value agent_call(const Node &n);

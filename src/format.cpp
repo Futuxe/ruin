@@ -18,7 +18,7 @@ string format(const vector<Token> &tokens) {
         if (s == "}") --indent;
         if (!trailing && ((pending && s != "else") || s == "}" || comment)) newline();
         if (!out.empty() && out.back() == '\n') {
-            if (!indent && (s == "fn" || s == "agent") && (prev == "}" || prev == ";")) out += '\n';
+            if (!indent && (s == "fn" || s == "agent" || (s == "extern" && prev == "}")) && (prev == "}" || prev == ";")) out += '\n';
             out.append(indent * 4, ' ');
         } else if (!out.empty()) {
             bool tight = s == ";" || s == "," || s == ":" || s == ")" ||

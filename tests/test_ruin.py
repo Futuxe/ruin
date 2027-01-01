@@ -62,6 +62,72 @@ class Ruin(unittest.TestCase):
                     seen += 1
         self.assertGreaterEqual(seen, 5)
 
+    def test_array_parameters(self):
+        src = """fn change(a:bytes,b:bytes,t:buffer){a[0]=42;t[1]=b[0]+len(t);}
+            fn relay(a:bytes,t:buffer){change(a,a,t);}
+            fn main(){bytes a[32];buffer t[3];relay(a,t);print(t[1]);print(a[0]);}"""
+        self.assertEqual(self.output(src), "45\n42\n")
+        self.assertEqual(json.loads(self.cli("check", self.file, "--resources").stdout)["buffer_bytes"], 56)
+        self.error("fn e(a:bytes){a[len(a)]=0;}fn main(){bytes a[1];e(a);}", "R101", True)
+        self.error("fn e(a:bytes){}fn main(){buffer a[1];e(a);}", "E326")
+        self.error("fn e(a:bytes)->u64{return a;}fn main(){}", "E305")
+        self.error("agent a(n:bytes) capacity 1{}fn main(){}", "E203")
+
+    def test_bulk_memory(self):
+        src = """fn edit(b:bytes) {
+            assert(put_str(b,0,"abc")==3);
+            copy_bytes(b,1,b,0,3);
+            fill_bytes(b,4,2,33);
+            copy_bytes(b,6,b,6,0);
+            assert(find_byte(b,6,33)==4);
+            assert(find_byte(b,3,33)==3);
+            write_from(b,6);
+        } fn main(){bytes b[6];edit(b);}"""
+        self.assertEqual(self.output(src), "aabc!!")
+        for stmt, code in [
+            ("copy_bytes(b,1,b,0,18446744073709551615);", "R101"),
+            ("copy_bytes(b,0,b,18446744073709551615,1);", "R101"),
+            ("let n=put_str(b,1,\"abc\");", "R101"),
+            ("fill_bytes(b,0,1,256);", "R106"),
+            ("let n=find_byte(b,4,0);", "R101")]:
+            self.error("fn main(){bytes b[3];"+stmt+"}", code, True)
+
+    def test_native_abi(self):
+        self.put("""extern fn process(text:str, b:bytes, t:buffer, delta:i64, ok:bool)->u64;
+            extern fn ignored();
+            fn main(){bytes b[3];buffer t[2];print(process("hello",b,t,-5,true));
+                print(b[1]);print(t[1]);}""")
+        adapter = self.cwd / "native file.c"
+        adapter.write_text("""#include <string.h>
+            uint64_t rj_native_process(const char *s, uint8_t *b, uint64_t n,
+                uint64_t *t, uint64_t m, int64_t delta, bool ok){
+                if(n!=3 || m!=2 || !ok) return 0;
+                b[1]=42;t[1]=(uint64_t)(delta+50);return strlen(s);
+            }""")
+        self.cli("check", self.file, cc="missing-compiler")
+        self.cli("fmt", self.file, "--write")
+        self.cli("fmt", self.file, "--check")
+        emitted = self.cli("build", self.file, "--emit-c").stdout
+        self.assertNotIn(b"ignored", emitted)
+        self.assertIn(b"rj_native_process(", emitted)
+        self.cli("run", self.file, status=2)
+        self.cli("build", self.file, "--native", adapter, "--force", "-o", adapter, status=2)
+        out = self.cli("run", self.file, "--native", adapter, "--speed")
+        self.assertEqual(out.stdout.splitlines(), [b"5", b"42", b"45"])
+        adapter.write_text("void rj_native_process(void){}")
+        p = self.cli("build", self.file, "--native", adapter, "--json", status=3)
+        self.assertEqual(json.loads(p.stderr)["code"], "E002")
+
+    def test_native_contract_errors(self):
+        self.error("extern fn main();", "E317")
+        self.error("extern fn a()->str;fn main(){}", "E331")
+        self.error("extern fn a(x:u64,x:u64);fn main(){}", "E301")
+        self.error("extern fn a(x:bytes);fn main(){a(2);}", "E326")
+        self.assertEqual(self.output("extern fn unused();fn main(){print(2);}"), "2\n")
+        for args in [("--native", "absent.c"), ("--link", "-o"), ("--link", "file;exit"),
+                     ("--include", "missing"), ("--emit-c", "--link", "m")]:
+            self.cli("build", self.file, *args, status=2)
+
     def test_examples(self):
         cases = {"hello": "Hello, Ruin!", "agents": "24\n42", "squares": "49",
                  "gcd": "usage: gcd NUMBER NUMBER", "copy": "", "block_copy": "",
@@ -570,7 +636,7 @@ class Ruin(unittest.TestCase):
         self.assertEqual(bad.read_bytes(), b"fn main(")
 
     def test_cli_errors(self):
-        self.assertIn(b"0.2.0", self.cli("--version").stdout)
+        self.assertIn(b"0.3.0", self.cli("--version").stdout)
         self.assertIn(b"build", self.cli("--help").stdout)
         for args in [("build",), ("fmt", "x.rj", "--check", "--write"), ("check", "x.c"),
                      ("run", "-o", "x"), ("unknown",), ("build", "x.rj", "-o")]:

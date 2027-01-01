@@ -52,7 +52,7 @@ class Parser {
     }
     Token name() {
         static const std::unordered_set<string> reserved = {
-            "import", "fn", "agent", "state", "capacity", "let", "var", "buffer", "bytes",
+            "import", "extern", "fn", "agent", "state", "capacity", "let", "var", "buffer", "bytes",
             "if", "else", "while", "for", "in", "break", "continue", "i64", "return", "true", "false", "u64", "bool", "str"
         };
         auto t = peek();
@@ -218,15 +218,19 @@ public:
             need(";");
         }
         while (peek().kind != Kind::end) {
-            bool agent = eat("agent");
+            bool external = eat("extern");
+            bool agent = !external && eat("agent");
             if (!agent && !eat("fn")) fail(peek().at, "E200", "expected 'fn' or 'agent'");
             Decl d{name()};
+            d.external = external;
             need("(");
             if (!eat(")")) {
                 do {
                     auto id = name();
                     need(":");
-                    d.params.push_back({id, type()});
+                    Type t = !agent && eat("bytes") ? Type::bytes :
+                             !agent && eat("buffer") ? Type::buffer : type();
+                    d.params.push_back({id, t});
                 } while (eat(","));
                 need(")");
             }
@@ -236,6 +240,13 @@ public:
                 need("capacity");
                 d.capacity = number(size());
             } else if (eat("->")) d.result = type();
+            if (external) {
+                if (d.result == Type::str)
+                    fail(d.name.at, "E331", "native functions cannot return strings, use an output bytes parameter");
+                need(";");
+                result.push_back(std::move(d));
+                continue;
+            }
             need("{");
             if (agent) {
                 while (peek().text == "state") d.states.push_back(binding(tokens[i++]));

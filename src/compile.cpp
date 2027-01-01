@@ -13,11 +13,15 @@ string ctype(Type t) {
 }
 
 string signature(const Decl &d) {
-    string s = "static " + ctype(d.result) + " f_" + d.name.text + "(";
+    string s = (d.external ? "extern " : "static ") + ctype(d.result) +
+               (d.external ? " rj_native_" : " f_") + d.name.text + "(";
     if (d.params.empty()) s += "void";
     for (auto &p : d.params) {
         if (&p != &d.params.front()) s += ", ";
-        s += ctype(p.type) + " v_" + p.name.text;
+        if (array_type(p.type)) {
+            s += p.type == Type::bytes ? "uint8_t *" : "uint64_t *";
+            s += "v_" + p.name.text + ", uint64_t n_" + p.name.text;
+        } else s += ctype(p.type) + " v_" + p.name.text;
     }
     return s + ")";
 }
@@ -84,9 +88,9 @@ string Lower::expect(const Node &n, Type type) {
 
 string Lower::element(const Node &n) {
     auto b = lookup(n.tok);
-    if (!b.count) fail(n.tok.at, "E305", "indexing requires a buffer");
+    if (b.count.empty()) fail(n.tok.at, "E305", "indexing requires a buffer");
     auto index = expect(n.args[0], Type::number);
-    line("if (" + index + " >= " + to_string(b.count) + ") " +
+    line("if (" + index + " >= " + b.count + ") " +
          trap(n.tok, "R101", "buffer index out of bounds"));
     return b.value.code + "[" + index + "]";
 }
@@ -188,14 +192,14 @@ bool Lower::statements(const vector<Node> &block, bool scoped) {
                 fail(t.at, "E308", "exceeds 32768 local buffer bytes per function");
             local_bytes += count * width;
             string id = "v_" + t.text;
-            bind(t, {{n.annotation, id}, true, count});
+            bind(t, {{n.annotation, id}, true, "UINT64_C(" + to_string(count) + ")"});
             line(string(bytes ? "uint8_t " : "uint64_t ") + id + "[" + to_string(count) + "] = {0};");
             break;
         }
         case Op::assign: {
             auto b = lookup(t);
             if (!b.writable) fail(t.at, "E309", "immutable '" + t.text + "', declare it with var to assign");
-            if (b.count) fail(t.at, "E305", "assign to a buffer element");
+            if (!b.count.empty()) fail(t.at, "E305", "assign to a buffer element");
             auto rhs = expect(n.args[0], b.value.type);
             line(b.value.code + " = " + rhs + ";");
             break;
@@ -298,9 +302,17 @@ void Lower::function(const Decl &d) {
     local_bytes = 0;
     serial = 0;
     scopes.emplace_back();
+    for (const auto &p : d.params) {
+        string count = array_type(p.type) ? "n_" + p.name.text : "";
+        bind(p.name, {{p.type, "v_" + p.name.text}, false, count});
+    }
+    if (d.external) {
+        buffers[d.name.text] = 0;
+        scopes.pop_back();
+        return;
+    }
     if (emitting) line(signature(d) + " {");
     ++indent;
-    for (const auto &p : d.params) bind(p.name, {{p.type, "v_" + p.name.text}, false});
     statements(d.states, false);
     bool returns = statements(d.body);
     buffers[d.name.text] = local_bytes;
@@ -313,6 +325,7 @@ void Lower::function(const Decl &d) {
 Compilation Lower::generate(const vector<Decl> &program, const vector<string> &files, bool machine, bool check) {
     static const std::set<string> builtins = {
         "print", "write", "assert", "argc", "arg", "parse_u64", "parse_i64", "to_i64", "to_u64", "len", "read_byte", "write_byte", "read_into", "write_from",
+        "copy_bytes", "fill_bytes", "put_str", "find_byte",
         "send", "try_send", "pending", "discard", "step", "drain"
     };
     string prototypes;
@@ -326,7 +339,7 @@ Compilation Lower::generate(const vector<Decl> &program, const vector<string> &f
     }
     if (!names.count("main")) fail({}, "E317", "add an entry point: fn main() {}");
     auto &main = *names.at("main");
-    if (main.agent() || main.params.size() || main.result != Type::unit)
+    if (main.external || main.agent() || main.params.size() || main.result != Type::unit)
         fail(main.name.at, "E317", "entry point must be fn main() without a result");
     mark_reachable();
     for (auto &d : program) {
@@ -337,7 +350,11 @@ Compilation Lower::generate(const vector<Decl> &program, const vector<string> &f
             agents.push_back(&d);
             result.message_slots += d.capacity;
         }
-        if (!check) prototypes += signature(d) + ";\n";
+        if (!check) {
+            auto proto = signature(d) + ";\n";
+            prototypes += proto;
+            if (d.external) result.native_prototypes += proto;
+        }
     }
     for (auto &d : program) {
         emitting = !check && live.count(d.name.text);

@@ -7,6 +7,15 @@ static void arity(const Node &n, size_t count) {
              " argument(s), got " + to_string(n.args.size()));
 }
 
+Binding Lower::array(const Node &n, Type type) {
+    if (n.op != Op::value || n.tok.kind != Kind::word || n.tok.text == "true" || n.tok.text == "false")
+        fail(n.tok.at, "E326", "expected the name of a " + type_name(type) + " array");
+    auto b = lookup(n.tok);
+    if (b.value.type != type)
+        fail(n.tok.at, "E326", "expected a " + type_name(type) + " array");
+    return b;
+}
+
 Value Lower::call(const Node &n) {
     auto &t = n.tok;
     auto &name = t.text;
@@ -76,21 +85,56 @@ Value Lower::call(const Node &n) {
         if (a[0].op == Op::value && a[0].tok.kind == Kind::word &&
             a[0].tok.text != "true" && a[0].tok.text != "false") {
             auto b = lookup(a[0].tok);
-            if (b.count) return {Type::number, "UINT64_C(" + to_string(b.count) + ")"};
+            if (!b.count.empty()) return {Type::number, b.count};
         }
         auto s = expect(a[0], Type::str);
         uses.insert("strings");
         return temp(Type::number, "(uint64_t)strlen(" + s + ")");
     }
+    if (name == "copy_bytes" || name == "fill_bytes" || name == "put_str" || name == "find_byte") {
+        uses.insert("strings");
+        arity(n, name == "copy_bytes" ? 5 : name == "fill_bytes" ? 4 : 3);
+        auto dst = array(a[0], Type::bytes);
+        auto offset = expect(a[1], Type::number);
+        auto span = [&](const Binding &b, const string &start, const string &count) {
+            line("if (" + start + " > " + b.count + " || " + count + " > " +
+                 b.count + " - " + start + ") " + trap(t, "R101", "byte range out of bounds"));
+        };
+        auto ptr = dst.value.code + " + " + offset;
+        if (name == "copy_bytes") {
+            auto src = array(a[2], Type::bytes);
+            auto first = expect(a[3], Type::number);
+            auto count = expect(a[4], Type::number);
+            span(dst, offset, count);
+            span(src, first, count);
+            line("memmove(" + ptr + ", " + src.value.code + " + " + first + ", (size_t)" + count + ");");
+        } else if (name == "put_str") {
+            auto text = expect(a[2], Type::str);
+            auto count = temp(Type::number, "(uint64_t)strlen(" + text + ")");
+            span(dst, offset, count.code);
+            line("memcpy(" + ptr + ", " + text + ", (size_t)" + count.code + ");");
+            return count;
+        } else {
+            auto count = name == "find_byte" ? offset : expect(a[2], Type::number);
+            auto value = expect(a.back(), Type::number);
+            span(dst, name == "find_byte" ? "0" : offset, count);
+            line("if (" + value + " > 255) " + trap(t, "R106", "byte must fit in 0..255"));
+            if (name == "find_byte") {
+                string found = "t" + to_string(++serial);
+                line("const uint8_t *" + found + " = memchr(" + dst.value.code + ", (int)" +
+                     value + ", (size_t)" + count + ");");
+                return temp(Type::number, found + " ? (uint64_t)(" + found + " - " +
+                            dst.value.code + ") : " + count);
+            }
+            line("memset(" + ptr + ", (int)" + value + ", (size_t)" + count + ");");
+        }
+        return {Type::unit, ""};
+    }
     if (name == "read_into" || name == "write_from") {
         bool input = name == "read_into";
         arity(n, input ? 1 : 2);
-        if (a[0].op != Op::value || a[0].tok.kind != Kind::word)
-            fail(a[0].tok.at, "E326", "expected the name of a bytes buffer");
-        auto b = lookup(a[0].tok);
-        if (b.value.type != Type::bytes)
-            fail(a[0].tok.at, "E326", "expected a bytes buffer");
-        auto cap = to_string(b.count);
+        auto b = array(a[0], Type::bytes);
+        auto cap = b.count;
         if (input) {
             uses.insert("input");
             auto count = temp(Type::number, "fread(" + b.value.code + ", 1, " + cap + ", stdin)");
@@ -133,9 +177,13 @@ Value Lower::call(const Node &n) {
     string args;
     for (size_t i = 0; i < a.size(); ++i) {
         if (i) args += ", ";
-        args += expect(a[i], d.params[i].type);
+        auto type = d.params[i].type;
+        if (array_type(type)) {
+            auto b = array(a[i], type);
+            args += b.value.code + ", " + b.count;
+        } else args += expect(a[i], type);
     }
-    return temp(d.result, "f_" + name + "(" + args + ")");
+    return temp(d.result, (d.external ? "rj_native_" : "f_") + name + "(" + args + ")");
 }
 
 Value Lower::agent_call(const Node &n) {

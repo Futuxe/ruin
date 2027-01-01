@@ -5,13 +5,14 @@
 #include <random>
 
 namespace rj {
-static constexpr const char *usage = R"(Ruin 0.2.0
+static constexpr const char *usage = R"(Ruin 0.3.0
   ruin check FILE.rj [--resources] [--json]
   ruin build FILE.rj [-o PATH] [--size | --speed] [--force] [--emit-c] [--json]
   ruin run FILE.rj [--size | --speed] [--json] [-- ARGS...]
   ruin fmt FILE.rj [--check | --write] [--json]
   ruin --help | --version
 check, build and run accept --max-buffer-bytes N.
+Native builds accept repeated --native FILE.c, --include DIR, --lib-dir DIR and --link NAME.
 Diagnostics go to stderr. CC selects one C11 compiler executable.
 )";
 
@@ -39,7 +40,7 @@ struct Temporary {
 
 struct Options {
     string cmd, file, output;
-    vector<string> args, files;
+    vector<string> args, files, native, includes, libraries;
     bool machine = false, size = false, speed = false, emit = false, force = false;
     bool check = false, replace = false, resources = false;
     uint64_t budget = UINT64_MAX;
@@ -62,7 +63,29 @@ static void parse_args(Options &o, int argc, char **argv) {
             o.args.assign(argv + i + 1, argv + argc);
             break;
         }
-        if (s == "--resources" && o.cmd == "check") o.resources = true;
+        if ((s == "--native" || s == "--include" || s == "--lib-dir" || s == "--link") &&
+            (o.cmd == "build" || o.cmd == "run")) {
+            if (++i == argc || !*argv[i]) invalid("expected an argument for " + s);
+            string value = argv[i];
+            if (s == "--link") {
+                if (value.front() == '-' || value.find_first_not_of(
+                    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_+.-") != string::npos)
+                    invalid("expected a library name such as sqlite3");
+                o.libraries.push_back("-l" + value);
+            } else {
+                auto path = fs::absolute(value);
+                if (s == "--native") {
+                    if (path.extension() != ".c" || !fs::is_regular_file(path))
+                        invalid("expected an existing .c adapter after --native");
+                    o.native.push_back(path.string());
+                } else {
+                    if (!fs::is_directory(path)) invalid("expected a directory for " + s);
+                    if (s == "--include") o.includes.push_back("-I" + path.string());
+                    else o.libraries.push_back("-L" + path.string());
+                }
+            }
+        }
+        else if (s == "--resources" && o.cmd == "check") o.resources = true;
         else if (s == "--max-buffer-bytes" && o.cmd != "fmt") {
             if (++i == argc) invalid("expected a byte count after --max-buffer-bytes");
             string value = argv[i];
@@ -88,6 +111,8 @@ static void parse_args(Options &o, int argc, char **argv) {
     if (fs::path(o.file).extension() != ".rj") invalid("expected a .rj source path");
     if (o.check && o.replace) invalid("choose --check or --write");
     if (o.size && o.speed) invalid("choose --size or --speed");
+    if (o.emit && (!o.native.empty() || !o.includes.empty() || !o.libraries.empty()))
+        invalid("native adapter and library options require a native build");
     if (o.emit && o.size) invalid("--size applies only to native builds");
     if (o.emit && o.force && o.output.empty()) invalid("--force requires an output file");
 }
@@ -128,6 +153,8 @@ static int driver(Options &o) {
                   << ",\"buffer_bytes\":" << result.buffer_bytes << "}\n";
     }
     if (o.cmd == "check") return 0;
+    if (!o.emit && !result.native_prototypes.empty() && o.native.empty())
+        invalid("this program requires a trusted C adapter, supply --native FILE.c");
     const auto &code = result.code;
     if (o.emit && o.output.empty()) { std::cout << code; return 0; }
 
@@ -139,6 +166,9 @@ static int driver(Options &o) {
         if (output.extension() == ".rj" || fs::is_symlink(output) ||
             (fs::exists(output) && (fs::equivalent(output, o.file) || !fs::is_regular_file(output))))
             invalid("refusing to overwrite source, symlink or special file");
+        for (auto &adapter : o.native)
+            if (fs::exists(output) && fs::equivalent(output, adapter))
+                invalid("refusing to overwrite a native adapter");
         if (fs::exists(output) && !o.force)
             invalid("output exists, choose another -o path or use --force");
     }
@@ -149,7 +179,20 @@ static int driver(Options &o) {
     if (!o.emit) {
         auto log = temp.path / "errors.txt";
         auto args = backend_args(o.size, o.speed);
-        args.insert(args.end(), {cfile.string(), "-o", bin.string()});
+        if (!o.native.empty()) {
+            // Give each translation unit the same prototypes. The generated
+            // program also carries its declarations for standalone --emit-c.
+            auto header = temp.path / "ruin_native.h";
+            write(header, "#if defined(__linux__) && !defined(_POSIX_C_SOURCE)\n"
+                          "#define _POSIX_C_SOURCE 200809L\n#endif\n"
+                          "#include <stdint.h>\n#include <stdbool.h>\n" + result.native_prototypes);
+            args.insert(args.end(), {"-include", header.string()});
+            args.insert(args.end(), o.includes.begin(), o.includes.end());
+        }
+        args.push_back(cfile.string());
+        args.insert(args.end(), o.native.begin(), o.native.end());
+        args.insert(args.end(), o.libraries.begin(), o.libraries.end());
+        args.insert(args.end(), {"-o", bin.string()});
         if (launch(args, log))
             throw Error{{}, "E002", args[0] + " failed: " + read_file(log), 3};
     }
@@ -181,7 +224,7 @@ static int diagnose(const Options &o, const Error &e) {
 
 int main(int argc, char **argv) {
     if (argc == 2 && std::string(argv[1]) == "--help") { std::cout << rj::usage; return 0; }
-    if (argc == 2 && std::string(argv[1]) == "--version") { std::cout << "ruin 0.2.0\n"; return 0; }
+    if (argc == 2 && std::string(argv[1]) == "--version") { std::cout << "ruin 0.3.0\n"; return 0; }
     rj::Options options;
     try {
         rj::parse_args(options, argc, argv);

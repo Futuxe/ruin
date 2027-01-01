@@ -24,6 +24,7 @@ struct Node {
     Type annotation = Type::unit;
     Node(Op kind, Token token) : tok(std::move(token)), op(kind) {}
 };
+inline bool array_type(Type t) { return t == Type::bytes || t == Type::buffer; }
 struct Param { Token name; Type type; };
 struct Decl {
     Token name;
@@ -31,6 +32,7 @@ struct Decl {
     Type result = Type::unit;
     uint64_t capacity = 0;
     vector<Node> states{}, body{};
+    bool external = false;
     bool agent() const { return capacity != 0; }
     bool main() const { return name.text == "main"; }
 };
@@ -38,7 +40,7 @@ struct Decl {
 vector<Decl> parse(const vector<Token> &tokens, vector<Token> *imports = nullptr);
 vector<Decl> load_program(const string &entry, vector<string> &files);
 struct Compilation {
-    string code;
+    string code, native_prototypes;
     uint64_t buffer_bytes = 0, message_slots = 0, payload_bytes = 0;
     size_t reachable = 0, agents = 0;
 };
