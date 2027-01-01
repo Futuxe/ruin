@@ -1,4 +1,4 @@
-# Ruin 0.3 language and standard library
+# Ruin 0.4 language and standard library
 
 Each UTF-8 file with a `.rj` suffix contains declarations in any order. Exactly one entry point must be `fn main() { ... }`. Write ASCII names matching `[A-Za-z_][A-Za-z_0-9]*`. Names are case-sensitive. Use LF or CRLF, no byte order mark and no NUL bytes. A double slash starts a line comment. Whitespace separates tokens. Statements have a semicolon except after a block.
 
@@ -30,10 +30,10 @@ fn main() {
 }
 ```
 
-- Scalar arguments are immutable values. Array arguments borrow mutable storage. A function without a result type can end naturally or use `return;`. Every path in a typed function must return a matching value or terminate with fail. The checker conservatively assumes a loop can execute zero times.
+- Scalar and struct arguments are immutable values. Array arguments borrow mutable storage. A function without a result type can end naturally or use `return;`. Every path in a typed function must return a matching value or terminate with fail. The checker conservatively assumes a loop can execute zero times.
 - Bind once with `let` and use `var` for reassignment. Both require an initializer. The optional annotation checks its type. Blocks have lexical scope. Redeclaring a visible binding is an error. Separate sibling blocks can reuse names.
-- Calls may refer forward. A call returning a value must use that value. A call with no result is a statement. Direct and mutual recursion are rejected. Only the runtime can call main. Functions and agents share one declaration namespace with builtins.
-- Keywords are `extern`, `import`, `for`, `in`, `break`, `continue`, `bytes`, `i64`, `fn`, `agent`, `state`, `capacity`, `let`, `var`, `buffer`, `if`, `else`, `while`, `return`, `true`, `false`, `u64`, `bool` and `str`.
+- Calls may refer forward. A call returning a value must use that value. A call with no result is a statement. Direct and mutual recursion are rejected. Only the runtime can call main. Structs, functions and agents share one declaration namespace with builtins.
+- Keywords are `struct`, `list`, `extern`, `import`, `for`, `in`, `break`, `continue`, `bytes`, `i64`, `fn`, `agent`, `state`, `capacity`, `let`, `var`, `buffer`, `if`, `else`, `while`, `return`, `true`, `false`, `u64`, `bool` and `str`.
 
 ## Ranges and loops
 
@@ -117,9 +117,13 @@ This writes `Ruin!!Ruin!!`. Pass a named array to a parameter of type `bytes` or
 
 With `--speed`, short innermost unsigned range loops may branch once on the upper bound. When every directly indexed array covers that bound, the compiler removes redundant checks on the immutable index in that branch. Computed indices such as `i + 1` remain checked. The other branch preserves normal checks, including early exits and conditional accesses. This can trade executable size for throughput. See [range lowering](../src/range.cpp).
 
+## Records, lists and parallel_map
+
+See [structured data and CPU work](data.md) for struct syntax, list lifetimes, memory costs, parallel_map and error handling. These operations are built in.
+
 ## Builtins
 
-These functions are available without imports. The compiler emits helper code on demand. Calls use buffered C streams. The host may allocate internal I/O buffers. There is no user allocator, collector or background worker.
+These functions are available without imports. The compiler emits helper code on demand. Calls use buffered C streams. The host may allocate internal I/O buffers. Only list operations request heap storage for Ruin data. Only parallel_map launches computation workers. Native libraries can do both independently.
 
 | Call | Result | Behavior |
 | --- | --- | --- |
@@ -146,6 +150,6 @@ These functions are available without imports. The compiler emits helper code on
 
 Bulk byte functions require bytes arrays and u64 offsets, counts and values. Zero-length ranges can start at capacity. Invalid spans trap with R101 before mutation. Byte values above 255 trap with R106.
 
-On Linux, single-byte I/O uses unlocked C stream operations under the single-threaded execution model. Block I/O uses fread and fwrite. Output functions check reported stream failures and flush stdout at normal exit. R104 indicates a write or flush error. A host signal such as SIGPIPE can terminate the process first. On Windows, using a byte builtin requests binary mode for that stream for the whole program. Text-only output follows native newline conventions. Command-line strings use the host narrow-character encoding.
+On Linux, single-byte I/O uses unlocked C stream operations on the calling thread. Parallel kernels cannot perform I/O. Block I/O uses fread and fwrite. Output functions check reported stream failures and flush stdout at normal exit. R104 indicates a write or flush error. A host signal such as SIGPIPE can terminate the process first. On Windows, using a byte builtin requests binary mode for that stream for the whole program. Text-only output follows native newline conventions. Command-line strings use the host narrow-character encoding.
 
 See [Agents](agents.md) for all six messaging and scheduling operations. See [the CLI](cli.md) for diagnostics, output paths and return codes.

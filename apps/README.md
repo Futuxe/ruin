@@ -72,4 +72,41 @@ xvfb-run -a python3 apps/test_relay.py --light
 GDK_BACKEND=x11 xvfb-run -a python3 apps/test_player.py
 ```
 
-See [measurements and limitations](../bench/desktop.md) for memory, startup, CPU and file sizes. The desktop adapters and package recipes have not been tested on macOS or Windows.
+See [measurements and limitations](../bench/desktop.md) for memory, startup, CPU and file sizes. For platform-specific archive checks see the packaging section below.
+
+## Batch
+
+[Batch](batch/main.rj) uses the [libcurl multi API](https://curl.se/libcurl/c/libcurl-multi.html) through a separate [adapter](native/multi.c). Install the same dependencies as Fetch. Submit one to eight URLs. The client overlaps transfers, checks every result, then concatenates successful response bodies in argument order without separators. Use `--serial` before the URLs to wait for each before starting the next. The same protocol, redirect, credential and size limits apply as in Fetch. The example fails a batch if a transfer fails. It has no retry or persistent cache.
+
+```sh
+python3 apps/build.py batch
+python3 apps/build.py batch-check
+python3 apps/test_batch.py
+./build/batch https://example.com/ https://example.org/
+```
+
+To reuse the API, place [network.rj](batch/network.rj) under your entry file's directory and compile with `apps/native/multi.c` and libcurl. Use one client on one thread. Pump the client from your event loop. There is no implicit background progress. Some libcurl builds can block during DNS resolution. Use a build with an asynchronous resolver for a responsive GUI. The client owns up to 32,768 response bytes per occupied slot plus libcurl state. An adapter call copies a completed response into your own byte buffer. Explicitly release slots to bound retention.
+
+| Call | Behavior |
+| --- | --- |
+| `net_open()` | Initialize a single client. False if already open or initialization fails |
+| `net_start(slot, url)` | Enqueue a GET in an unused slot numbered 0 through 7. Check the returned bool |
+| `net_poll(ms)` | Drive transfers and report newly completed requests as i64. Zero timeout requests immediate progress. A positive value up to 12000 allows a wait for activity. A negative result indicates an error |
+| `net_status(slot)` | 0 pending, positive HTTP code on completion, -1 transfer error or unused slot, -2 oversized response |
+| `net_read(slot, dst)` | Copy one complete 2xx response. Returns byte count or -1 without partial output |
+| `net_cancel(slot)` | Cancel or release one occupied slot. Return true on success. The slot is reusable |
+| `net_close()` | Cancel outstanding work, release all responses and shut down. Safe to repeat |
+
+The four-way loopback test refuses to send any response until all four requests arrive. It also checks ordered binary output, response caps, failures, credentials in URLs, cancellation, reuse and repeated shutdown.
+
+## Package Relay
+
+Build on the destination OS. Run `python3 apps/package.py` from the repository root after building the compiler. This creates a host-specific archive under `build/`, extracts it into a second directory, verifies the executable digest and runs `--self-test` against SQLite in memory. Move an existing archive aside before packaging again.
+
+| Host | Dependencies and command | Output and data |
+| --- | --- | --- |
+| Linux | Install the GTK or X11 packages above. Pass `--light` for X11 | Extract the tar.gz and run `Relay/Relay`. Data in `$XDG_DATA_HOME/ruin-relay` or `~/.local/share/ruin-relay` |
+| macOS | Install `brew install gtk+3 pkgconf sqlite`. Run `PKG_CONFIG_PATH="$(brew --prefix sqlite)/lib/pkgconfig" python3 apps/package.py` | Extract the tar.gz containing Relay.app. Data in `~/Library/Application Support/RuinRelay` |
+| Windows | In MSYS2 UCRT64 install `mingw-w64-ucrt-x86_64-gtk3`, `mingw-w64-ucrt-x86_64-sqlite3` and `mingw-w64-ucrt-x86_64-pkgconf`. Run `python apps/package.py` | Unzip and run Relay.cmd with the matching UCRT64 DLLs on PATH. Data in `%LOCALAPPDATA%\RuinRelay` |
+
+The launchers open an unencrypted history.db in the user's data directory. These unsigned development archives require compatible system libraries, themes and a graphical session. The manifest identifies the linked development package versions and the executable SHA-256. It does not bundle the dependencies or authenticate the publisher. The archive test exercises startup, library loading and database operations. Automated graphical interaction runs only on Linux under Xvfb.

@@ -1,5 +1,7 @@
 # Ruin design
 
+See the [0.4 design](0.4-design.md) for scoped lists, struct messages and worker threads, and the [application design](apps-design.md) for native integration.
+
 ## Original 0.1 scope
 
 Ruin is for small native tools and deterministic event processing. Goals are a short edit cycle, bounded storage where possible, clear failure sites and a compiler simple enough to audit. The first release used one UTF-8 .rj file per program. No package resolution, telemetry, runtime daemon, VM or automatic network access.
@@ -26,7 +28,7 @@ fn main() {
 
 Braces delimit blocks. Statements end in semicolons. Functions have explicit parameter types and optional result types. Bindings infer a static type, with immutable `let` and mutable `var`. Require boolean conditions and matching operand types. Evaluate left to right with short-circuit logic. Use unsigned 64-bit arithmetic modulo 2^64, checked division and remainder, booleans and immutable NUL-free strings with byte semantics. Fixed local `buffer data[64];` reserves 64 zeroed u64 slots with checked indexing. Include conditionals, loops, byte streams and process arguments.
 
-No user heap, raw pointers, implicit string copies, escaping stack references or garbage collection. Strings refer to literals or process arguments. Reject recursive call cycles and limit local buffers. Large call chains still require adequate host stack. C library buffering and process startup have host-specific costs.
+The original release had no user heap. In 0.4, scoped lists allocate explicitly. The language still excludes raw pointers, implicit string copies, escaping stack references and garbage collection. Strings refer to literals or process arguments. Reject recursive call cycles and limit local buffers. Large call chains still require adequate host stack. C library buffering and process startup have host-specific costs.
 
 ## Agents
 
@@ -69,3 +71,7 @@ The speed profile also emits a small decimal writer when needed. It formats two 
 Rust's [buffered writer](https://doc.rust-lang.org/std/io/struct.BufWriter.html) illustrates why batching short writes can help. Its [build profiles](https://doc.rust-lang.org/cargo/reference/profiles.html) document optimizer tradeoffs. Ruin gives the caller explicit, bounded byte storage and independent speed and size options. Both preserve checks.
 
 The [Blood benchmark methodology](https://github.com/anomalyco/blood-benchmarks/blob/main/METHODOLOGY.md) emphasizes matching targets, overflow behavior, output validation and reporting noisy measurements. The [Ruin comparison](../bench/performance.md) uses wrapping arithmetic, the same arguments and verified output on one host. Ruin does not require either reference compiler outside that optional benchmark.
+
+### Guarded byte counting
+
+In a speed build, a loop over `bytes` whose only operation is a conditional unsigned increment can count matches in a 16-bit partial and add the result once. The existing range guard must prove the upper bound fits the array. All byte arrays, including borrowed arrays, originate from declarations limited to 32,768 bytes. A static assertion ties the partial width to that limit. The comparison must be equality or inequality against a literal byte, with no alternate action. The original checked loop handles oversized ranges. Every input byte is still inspected. See the [performance audit](../bench/optimization.md) for measured results and cases excluded from the transformation.

@@ -1,0 +1,83 @@
+# Structured data and CPU work
+
+## Structs
+
+```rj
+struct Track {
+    title: str, seconds: u64
+}
+
+fn shorter(a: Track, b: Track) -> Track {
+    if a.seconds < b.seconds {
+        return a;
+    }
+    return b;
+}
+
+fn main() {
+    let a = Track("North", 180);
+    let b = Track("South", 240);
+    print(shorter(a, b).title);
+}
+```
+
+A struct has a distinct type identified by its declaration name. Define 1 to 64 uniquely named fields with types u64, i64, bool or str. Construct with all fields in declaration order. Arguments are evaluated left to right. Read fields with a dot. To update a mutable value, assign a new complete value. Print and compare individual fields. There is no implicit field equality or string conversion.
+
+Ruin can copy a struct through function parameters, return values, list elements and [agent messages](agents.md). Field values live inline, including immutable string pointers. Copying a record can copy all its fields and native padding. Nested structs, array fields, list fields, record-valued agent state and structs at the native ABI are unsupported. Pass individual fields to native code.
+
+## Scoped lists
+
+```rj
+fn main() {
+    list durations: u64 capacity 5000;
+    if !try_reserve(durations, 2) {
+        fail("No room for tracks.");
+    }
+    push(durations, 180);
+    push(durations, 240);
+    durations[1] = durations[1] + 1;
+    print(durations[1]);
+    clear(durations);
+    assert(len(durations) == 0);
+}
+```
+
+Each list owns contiguous storage for scalar or struct values. Supply a positive literal maximum. A declaration starts with length and reserved space zero. It has a pointer and two 64-bit counters, usually 24 bytes before optimization. No element allocation happens until requested. A growth starts at four slots or the smaller declared limit. Later growth doubles the reserved capacity up to the limit. A larger reservation can skip growth steps. Overflow is checked before allocation. Reserve once for a known batch to reduce reallocations and copies.
+
+| Operation | Return and cost |
+| --- | --- |
+| `len(xs)` | Current length in elements as u64, constant time |
+| `reserved(xs)` | Current allocated slots as u64, constant time |
+| `try_reserve(xs, n)` | True if space for at least n total elements is available, preserving length. False on failure |
+| `push(xs, value)` | Append one value. R112 on capacity or allocation failure |
+| `try_push(xs, value)` | True on successful append. False on growth failure. The value expression is still evaluated |
+| `xs[i]`, `xs[i] = value;` | Load or replace one element by u64 index. R101 if i reaches the current length. Index validation precedes the right hand side |
+| `drop_last(xs)` | Remove the last element, retaining storage. R101 if empty |
+| `clear(xs)` | Set length to zero, retaining storage. Does not erase the old bytes |
+
+Growth may move all elements and briefly require both allocations. On failure existing data and capacity survive. Push is amortized constant time for a fixed element type. Indexing and shrinking have constant bookkeeping cost. An element load copies the value. No reference into a list can escape. A list itself cannot be copied, passed to another function, returned or sent to an agent. The declaring block releases storage on normal exit, return, break or continue. A runtime trap terminates the process.
+
+Use [resource reporting](cli.md#inspect-or-limit-storage) and `--max-list-bytes` to enforce a source-level ceiling. For small fixed scratch storage use a buffer or byte array. A program with no reachable lists emits no list allocator. See [playlist.rj](../examples/playlist.rj) for a list of records.
+
+## Parallel processing
+
+```rj
+fn square(x: u64) -> u64 {
+    return x * x;
+}
+
+fn main() {
+    buffer samples[4];
+    samples[0] = 3;
+    samples[3] = 7;
+    parallel_map(samples, 2, square);
+    print(samples[0] + samples[3]);
+}
+```
+
+`parallel_map(data, workers, kernel);` replaces every u64 value in an entire buffer or the initialized prefix of a u64 list. Data can also be a borrowed buffer. The operation returns after all work completes. Each invocation observes one independent input and produces one result at the same index. No input-sized copy or intermediate list is needed.
+
+- The worker argument is a u64 in 1 through 32 including the caller. Other values stop with R113. The implementation uses at most one worker per element. A single worker, empty data or one element starts no new threads.
+- Supply a local function taking and returning one u64. It may use local variables, unsigned and boolean operations, nonzero literal divisors, branches and for loops. Calls, input, output, allocations, while loops and signed operations are excluded. E338 flags a signature mismatch. E339 identifies a disallowed operation. The restrictions prevent worker access to agents or native code.
+- The implementation partitions contiguous ranges, starts POSIX or Windows threads, handles the remainder on the caller and joins. Thread creation failure leaves more work for the caller. Join failure terminates with R114. Each call creates fresh workers. OS stack reservations, scheduling and joining cost time and memory. A handler calling parallel_map blocks other agents until completion.
+- Choose one worker for small inputs. Measure several counts on representative data. More workers can increase CPU time and peak memory even when elapsed time decreases. The [benchmark](../bench/map.rj) has a million independent inputs.

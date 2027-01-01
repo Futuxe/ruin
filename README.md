@@ -41,13 +41,25 @@ Launch the resulting binary directly. The `run` command rebuilds on every invoca
 | --- | --- | --- |
 | [Relay](apps/relay/main.rj) | Local channels, posting, search and persistent SQLite history. Choose the light X11 window or GTK | `python3 apps/build.py relay-light` |
 | [Tempo](apps/player/main.rj) | Local audio files, playlist navigation, pause, volume and automatic track changes with GStreamer | `python3 apps/build.py player` |
+| [Batch](apps/batch/main.rj) | Up to eight overlapping HTTP or HTTPS GETs with bounded responses | `python3 apps/build.py batch` |
 | [Fetch](apps/fetch/main.rj) | Bounded HTTP and HTTPS GET with libcurl | `python3 apps/build.py fetch` |
 
 See the [app build guide](apps/README.md) for optional Linux packages, NixOS commands, controls and tests. The apps put policy in Ruin and platform calls in explicit C adapters. They use shared system libraries. None of these libraries are required for ordinary programs.
 
 Read the [desktop and scan measurements](bench/desktop.md) for startup, CPU, peak memory, binary sizes and tradeoffs. The older [Rust, Blood and C comparison](bench/performance.md) covers two arithmetic workloads.
 
-## What's new in 0.3
+## What's new in 0.4
+
+The [performance audit](bench/optimization.md) measures the compiler and generated programs separately. It covers faster byte counting under `--speed`, reduced memory during parsing and sparse call-graph storage.
+
+- Group related values in a named struct. Pass one to a function, return it or send it to an agent. The [playlist example](examples/playlist.rj) shows all the data moving by value.
+- Use [bounded growable lists](docs/data.md) when a fixed local array is too small. Run `./ruin check examples/playlist.rj --resources --max-list-bytes 512` to enforce a storage budget.
+- Apply a checked function to disjoint chunks of a buffer or u64 list with [parallel_map](docs/data.md#parallel-processing). Choose the worker count explicitly. Ordinary code starts no worker threads.
+- Overlap requests with the [Batch HTTP client](apps/batch/main.rj), or [package Relay](apps/README.md#package-relay) for Linux, macOS or Windows. Relay skips text filtering when opening an unfiltered channel.
+- See [measurements](bench/scaling.md) for CPU time, memory, startup, binary sizes and same-host comparisons. The [design](docs/0.4-design.md) explains the choices.
+- When upgrading, rename identifiers using the new keywords `struct` and `list`. Rename any functions or agents named `push`, `try_push`, `try_reserve`, `reserved`, `clear`, `drop_last` or `parallel_map`.
+
+## Introduced in 0.3
 
 - Call trusted C11 libraries through [typed declarations](docs/native.md). Unused declarations need no adapter.
 - Borrow mutable arrays in Ruin functions without copying their contents. Use bounded byte search, fill, string insertion and overlapping copies.
@@ -120,8 +132,8 @@ For PowerShell include your installation's `ucrt64\bin` and the directory contai
 | Understand the design and Blood comparison | [Design](docs/design.md) |
 | Reproduce measurements and check regressions | [Benchmarks](bench/README.md) |
 
-## Scope of 0.3
+## Scope of 0.4
 
-This is a small compiler with local imports, signed and unsigned 64-bit integers, booleans, immutable strings, fixed local buffers and optional cooperative agents. The core has no user heap, package manager, floating point, recursion or parallel execution. Native libraries can allocate, block, use threads or perform network I/O. Their costs and safety depend on the adapter. Input and output use the host C library. Checks cover type errors, array bounds, invalid integer parsing and several resource limits. Programs can still block, exhaust the host stack or loop forever. Run trusted code only.
+This is a small compiler with local imports, signed and unsigned 64-bit integers, booleans, immutable strings, flat records, fixed local buffers, bounded lists, cooperative agents and scoped parallel map. The core lacks a package manager, floating point, recursion, general async functions, growable strings and a portable GUI toolkit. Native libraries can allocate, block, use threads or perform network I/O. Their costs and safety depend on the adapter. Input and output use the host C library. Checks cover type errors, array bounds, invalid integer parsing and several resource limits. Programs can still block, exhaust the host stack or loop forever. Run trusted code only.
 
 Use `make test` for the public CLI and runtime suite. The [CI workflow](.github/workflows/test.yml) covers GCC and Clang on Linux, Apple Clang on macOS and MinGW-w64 on Windows. The [app workflow](.github/workflows/apps.yml) runs Linux GUI and loopback tests. Next priorities include structured data, asynchronous I/O, platform packaging and larger application workloads.
