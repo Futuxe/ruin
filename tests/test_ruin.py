@@ -177,7 +177,11 @@ class Ruin(unittest.TestCase):
         self.assertEqual(self.output(src), "2\n1\n4\n")
         formatted = self.cli("fmt", self.file).stdout
         self.assertIn(b"swap(q).x", formatted)
-        self.cli("fmt", "--check", self.put(formatted))
+        # On Windows the console stream emits CRLF. Check the canonical file
+        # written by the formatter, independently of stdout translation.
+        self.cli("fmt", "--write", self.file)
+        self.assertEqual(self.file.read_bytes(), formatted.replace(b"\r\n", b"\n"))
+        self.cli("fmt", "--check", self.file)
 
     def test_struct_errors(self):
         for src, error in [

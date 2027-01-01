@@ -10,7 +10,10 @@ import shutil
 import subprocess as sp
 import tempfile
 
-from build import APPS, ROOT, build
+if __package__:
+    from .build import APPS, ROOT, build
+else:
+    from build import APPS, ROOT, build
 
 
 def stage(root, system, light):
@@ -27,7 +30,9 @@ def stage(root, system, light):
     else:
         binary_dir = root / "bin"
     binary_dir.mkdir(parents=True)
-    binary = binary_dir / ("relay.exe" if system == "Windows" else "relay")
+    # macOS usually treats Relay and relay as the same file. Keep the
+    # launcher and executable distinct even on a case-insensitive volume.
+    binary = binary_dir / {"Darwin": "relay-bin", "Windows": "relay.exe"}.get(system, "relay")
     build(app, binary)
     if system == "Windows":
         launch = root / "Relay.cmd"
@@ -40,7 +45,7 @@ if not exist "%LOCALAPPDATA%\\RuinRelay" mkdir "%LOCALAPPDATA%\\RuinRelay" || ex
     else:
         launch = (binary_dir if system == "Darwin" else root) / "Relay"
         data = '$HOME/Library/Application Support/RuinRelay' if system == "Darwin" else '${XDG_DATA_HOME:-$HOME/.local/share}/ruin-relay'
-        relative = "relay" if system == "Darwin" else "bin/relay"
+        relative = binary.relative_to(launch.parent).as_posix()
         launch.write_text(f'''#!/bin/sh
 set -eu
 umask 077
