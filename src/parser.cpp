@@ -50,7 +50,7 @@ class Parser {
     }
     Token name() {
         static const std::unordered_set<string> reserved = {
-            "fn", "agent", "state", "capacity", "let", "var", "buffer",
+            "import", "fn", "agent", "state", "capacity", "let", "var", "buffer",
             "if", "else", "while", "return", "true", "false", "u64", "bool", "str"
         };
         auto t = peek();
@@ -183,8 +183,15 @@ class Parser {
     }
 public:
     explicit Parser(const vector<Token> &input) : tokens(input) {}
-    vector<Decl> program() {
+    vector<Decl> program(vector<Token> *imports) {
         vector<Decl> result;
+        while (eat("import")) {
+            auto path = peek();
+            if (path.kind != Kind::literal) fail(path.at, "E210", "expected a quoted .rj path");
+            if (imports) imports->push_back(path);
+            ++i;
+            need(";");
+        }
         while (peek().kind != Kind::end) {
             bool agent = eat("agent");
             if (!agent && !eat("fn")) fail(peek().at, "E200", "expected 'fn' or 'agent'");
@@ -215,5 +222,7 @@ public:
     }
 };
 
-vector<Decl> parse(const vector<Token> &tokens) { return Parser(tokens).program(); }
+vector<Decl> parse(const vector<Token> &tokens, vector<Token> *imports) {
+    return Parser(tokens).program(imports);
+}
 }

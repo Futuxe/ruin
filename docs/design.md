@@ -43,3 +43,11 @@ Build the compiler with standard C++17. Lex, parse, resolve names and types, the
 ## Measurement contract
 
 Use hand-written C11 controls with the same compiler, optimizer and I/O. Compare a recurrence directly and through fixed-capacity FIFO dispatch. Check all outputs against an independent oracle. Measure median cold-process check and full compile/link wall time, end-to-end execution, minimal-process launch through exit, peak resident memory per program, exact file bytes and incremental nanoseconds per message. Include both empty and agent startup probes. Record raw samples, CPU, OS, compiler versions, flags, counts and limitations. Use same-host regression thresholds with absolute noise floors, do not mix baselines across machines. Check code exclusion directly in emitted C. Never infer platform-wide speed rankings from these workloads.
+
+## 0.2 design decisions
+
+- A leading `import "lib/math.rj";` resolves relative to the importing file. Canonical files below the entry directory load once into a shared declaration namespace. Reject dependency cycles, duplicate declarations and imported main functions. Report the owning file at check time and runtime. Formatting only reads its input.
+- Keep u64 behavior. Add explicit i64 values, negative literals, decimal conversion and arithmetic that stops on overflow. Avoid undefined C operations even at the signed endpoints. No implicit mixing of signed and unsigned operands.
+- Lower `for i in 0..n` to an exclusive integer range with bounds evaluated once left to right. Loop bindings are immutable. Break and continue target the innermost loop.
+- Compute a conservative bound on declared buffer bytes along a call path, including main during agent dispatch. Expose optional resource reporting and a build-time buffer budget. This is a source-level metric. Stack frames, scalar values, C library calls and compiler optimizations vary by target.
+- Keep one native translation unit. Check every declaration even if unreachable. Exclude unused functions and their helper dependencies from emitted C. Compare build cost and output sizes with 0.1 before drawing conclusions.

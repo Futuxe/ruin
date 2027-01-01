@@ -36,8 +36,8 @@ string json(const string &value) {
 }
 
 // Strict UTF-8 (exclude surrogates, overlong encodings and embedded NUL).
-static void validate(const string &s) {
-    Site at;
+static void validate(const string &s, size_t file) {
+    Site at{1, 1, file};
     for (size_t i = 0; i < s.size();) {
         unsigned char c = s[i];
         if (!c || (c == '\r' && s[i + 1] != '\n'))
@@ -55,11 +55,11 @@ static void validate(const string &s) {
     }
 }
 
-vector<Token> lex(const string &s) {
-    validate(s);
+vector<Token> lex(const string &s, size_t file) {
+    validate(s, file);
     vector<Token> out;
     size_t i = 0;
-    Site pos;
+    Site pos{1, 1, file};
     auto take = [&]() {
         char c = s[i++];
         if (c == '\n') { ++pos.line; pos.column = 1; }

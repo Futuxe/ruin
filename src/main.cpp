@@ -5,27 +5,15 @@
 #include <random>
 
 namespace rj {
-static constexpr const char *usage = R"(Ruin 0.1.0
+static constexpr const char *usage = R"(Ruin 0.2.0
   ruin check FILE.rj [--json]
-  ruin build FILE.rj [-o PATH] [--size] [--force] [--emit-c] [--json]
-  ruin run FILE.rj [--size] [--json] [-- ARGS...]
+  ruin build FILE.rj [-o PATH] [--size | --speed] [--force] [--emit-c] [--json]
+  ruin run FILE.rj [--size | --speed] [--json] [-- ARGS...]
   ruin fmt FILE.rj [--check | --write] [--json]
   ruin --help | --version
 Diagnostics go to stderr. CC selects one C11 compiler executable.
 )";
 
-static string read(const fs::path &file) {
-    std::ifstream in(file, std::ios::binary);
-    if (!in || !fs::is_regular_file(file)) throw std::runtime_error("cannot read " + file.string());
-    string s;
-    char chunk[8192];
-    while (in.read(chunk, sizeof chunk) || in.gcount()) {
-        s.append(chunk, in.gcount());
-        if (s.size() > 8 * 1024 * 1024) throw std::runtime_error("input exceeds 8 MiB");
-    }
-    if (in.bad()) throw std::runtime_error("read failed for " + file.string());
-    return s;
-}
 static void write(const fs::path &file, const string &data) {
     std::ofstream out(file, std::ios::binary);
     out << data;
@@ -50,8 +38,8 @@ struct Temporary {
 
 struct Options {
     string cmd, file, output;
-    vector<string> args;
-    bool machine = false, size = false, emit = false, force = false;
+    vector<string> args, files;
+    bool machine = false, size = false, speed = false, emit = false, force = false;
     bool check = false, replace = false;
 };
 
@@ -73,6 +61,7 @@ static void parse_args(Options &o, int argc, char **argv) {
             break;
         }
         if (s == "--size" && (o.cmd == "build" || o.cmd == "run")) o.size = true;
+        else if (s == "--speed" && (o.cmd == "build" || o.cmd == "run")) o.speed = true;
         else if (s == "--check" && o.cmd == "fmt") o.check = true;
         else if (s == "--write" && o.cmd == "fmt") o.replace = true;
         else if (s == "--force" && o.cmd == "build") o.force = true;
@@ -87,7 +76,8 @@ static void parse_args(Options &o, int argc, char **argv) {
     }
     if (fs::path(o.file).extension() != ".rj") invalid("expected a .rj source path");
     if (o.check && o.replace) invalid("choose --check or --write");
-    if (o.emit && o.size) invalid("--size applies only to native builds");
+    if (o.size && o.speed) invalid("choose --size or --speed");
+    if (o.emit && (o.size || o.speed)) invalid("optimization flags apply only to native builds");
     if (o.emit && o.force && o.output.empty()) invalid("--force requires an output file");
 }
 
@@ -108,14 +98,14 @@ static void format_source(const Options &o, const string &source, const vector<T
     }
 }
 
-static int driver(const Options &o) {
-    auto source = read(o.file);
-    auto tokens = lex(source);
+static int driver(Options &o) {
     if (o.cmd == "fmt") {
-        format_source(o, source, tokens);
+        auto source = read_file(o.file);
+        format_source(o, source, lex(source));
         return 0;
     }
-    string code = compile(tokens, o.file, o.machine);
+    auto program = load_program(o.file, o.files);
+    string code = compile(program, o.files, o.machine);
     if (o.cmd == "check") return 0;
     if (o.emit && o.output.empty()) { std::cout << code; return 0; }
 
@@ -136,10 +126,10 @@ static int driver(const Options &o) {
     write(cfile, code);
     if (!o.emit) {
         auto log = temp.path / "errors.txt";
-        auto args = backend_args(o.size);
+        auto args = backend_args(o.size, o.speed);
         args.insert(args.end(), {cfile.string(), "-o", bin.string()});
         if (launch(args, log))
-            throw Error{{}, "E002", args[0] + " failed: " + read(log), 3};
+            throw Error{{}, "E002", args[0] + " failed: " + read_file(log), 3};
     }
     if (run) {
         vector<string> args{bin.string()};
@@ -155,7 +145,7 @@ static int driver(const Options &o) {
 }
 
 static int diagnose(const Options &o, const Error &e) {
-    string file = o.file.empty() ? "ruin" : o.file;
+    string file = e.at.file < o.files.size() ? o.files[e.at.file] : (o.file.empty() ? "ruin" : o.file);
     if (o.machine)
         std::cerr << "{\"severity\":\"error\",\"file\":" << json(file)
                   << ",\"line\":" << e.at.line << ",\"column\":" << e.at.column
@@ -169,7 +159,7 @@ static int diagnose(const Options &o, const Error &e) {
 
 int main(int argc, char **argv) {
     if (argc == 2 && std::string(argv[1]) == "--help") { std::cout << rj::usage; return 0; }
-    if (argc == 2 && std::string(argv[1]) == "--version") { std::cout << "ruin 0.1.0\n"; return 0; }
+    if (argc == 2 && std::string(argv[1]) == "--version") { std::cout << "ruin 0.2.0\n"; return 0; }
     rj::Options options;
     try {
         rj::parse_args(options, argc, argv);

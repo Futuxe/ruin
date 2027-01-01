@@ -1,0 +1,30 @@
+name: Same-host comparison
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'bench/compare/**'
+      - '.github/workflows/compare.yml'
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      CC: clang
+      CXX: clang++
+      BLOOD_OFFLINE: '1'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: make -j2
+      - name: Prepare pinned Blood toolchain and runner Rust compiler
+        run: |
+          sh bench/compare/install-blood.sh "$RUNNER_TEMP/toolchain"
+          echo "$RUNNER_TEMP/toolchain" >> "$GITHUB_PATH"
+          echo "RUSTC=$(rustup which rustc)" >> "$GITHUB_ENV"
+      - name: Verify outputs and measure 21 interleaved runs
+        run: python3 bench/compare/run.py

@@ -17,14 +17,14 @@ extern char **environ;
 #endif
 
 namespace rj {
-vector<string> backend_args(bool size) {
+vector<string> backend_args(bool size, bool speed) {
     const char *cc = std::getenv("CC");
 #ifdef _WIN32
     const char *fallback = "gcc";
 #else
     const char *fallback = "cc";
 #endif
-    vector<string> args{cc && *cc ? cc : fallback, "-std=c11", size ? "-Os" : "-O2"};
+    vector<string> args{cc && *cc ? cc : fallback, "-std=c11", size ? "-Os" : speed ? "-O3" : "-O2"};
     if (size) {
 #if defined(__APPLE__)
         args.push_back("-Wl,-x");

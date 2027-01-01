@@ -10,7 +10,7 @@ struct Binding { Value value; bool writable; uint64_t count = 0; };
 string ctype(Type type);
 string signature(const Decl &d);
 string scheduler(const vector<const Decl *> &agents, bool discard);
-string runtime(const string &file, bool machine, const std::set<string> &uses);
+string runtime(const vector<string> &files, bool machine, const std::set<string> &uses);
 
 // Name resolution, type checking and lowering share a walk. Code is buffered
 // until every declaration and the complete call graph have been checked.
@@ -41,6 +41,6 @@ class Lower {
     void function(const Decl &d);
     void check_graph();
 public:
-    string generate(const vector<Decl> &program, const string &file, bool machine);
+    string generate(const vector<Decl> &program, const vector<string> &files, bool machine);
 };
 }

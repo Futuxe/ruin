@@ -29,6 +29,8 @@ struct Decl {
     bool main() const { return name.text == "main"; }
 };
 
-vector<Decl> parse(const vector<Token> &tokens);
+vector<Decl> parse(const vector<Token> &tokens, vector<Token> *imports = nullptr);
+vector<Decl> load_program(const string &entry, vector<string> &files);
+string compile(const vector<Decl> &program, const vector<string> &files, bool machine);
 string format(const vector<Token> &tokens);
 }

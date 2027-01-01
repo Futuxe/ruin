@@ -72,6 +72,49 @@ class Ruin(unittest.TestCase):
                 p = self.cli("run", file)
                 self.assertEqual(p.stdout.decode().replace("\r\n", "\n").strip(), cases[file.stem])
 
+    def test_import_diamond_and_forward_calls(self):
+        lib = self.cwd / "lib"
+        lib.mkdir()
+        (lib / "common.rj").write_text("fn double(x:u64)->u64{return x*2;}")
+        (lib / "a.rj").write_text('import "common.rj"; fn a(){print(double(12));}')
+        (self.cwd / "b.rj").write_text('import "lib/common.rj"; agent b(n:u64) capacity 1 {print(double(n));}')
+        src = 'import "lib/a.rj"; import "b.rj"; fn main(){a();send(b,21);assert(drain(1));}'
+        self.assertEqual(self.output(src), "24\n42\n")
+        self.cli("fmt", self.file, "--write")
+        self.cli("fmt", self.file, "--check")
+        self.assertEqual(self.cli("build", self.file, "--emit-c").stdout.count(b"f_double("), 4)
+
+    def test_import_diagnostics(self):
+        child = self.cwd / "math lib.rj"
+        main = self.put('import "math lib.rj"; fn main() {calc();}')
+        for code, text in [
+            ("E103", b"//\xff"),
+            ("E205", b"fn calc(){print(;)}"),
+            ("E302", b"fn calc(){print(bad);}"),
+            ("E215", b"fn main(){}"),
+            ("E213", b'import "example input.rj";'),
+            ("R102", b"fn calc(){\n print(4 / 0);\n}"),
+        ]:
+            with self.subTest(code=code):
+                child.write_bytes(text)
+                runtime = code.startswith("R")
+                p = self.cli("run" if runtime else "check", main, "--json", status=4 if runtime else 1)
+                error = json.loads(p.stderr)
+                self.assertEqual((error["code"], Path(error["file"])), (code, child))
+                if runtime:
+                    self.assertEqual(error["line"], 2)
+
+    def test_import_paths(self):
+        self.error('import "missing.rj"; fn main(){}', "E211")
+        self.cli("fmt", self.file)  # Syntax only, never load dependencies.
+        self.error('import "bad.txt"; fn main(){}', "E210")
+        self.error('import "/root.rj"; fn main(){}', "E210")
+        project = self.cwd / "project"
+        project.mkdir()
+        self.put("fn external(){}")
+        self.file = project / "app.rj"
+        self.error('import "../example input.rj"; fn main(){}', "E212")
+
     def test_binary_stdio(self):
         payload = bytes(range(256)) * 30
         p = self.cli("run", EXAMPLES / "copy.rj", data=payload)
@@ -258,7 +301,7 @@ class Ruin(unittest.TestCase):
         self.assertEqual(bad.read_bytes(), b"fn main(")
 
     def test_cli_errors(self):
-        self.assertIn(b"0.1.0", self.cli("--version").stdout)
+        self.assertIn(b"0.2.0", self.cli("--version").stdout)
         self.assertIn(b"build", self.cli("--help").stdout)
         for args in [("build",), ("fmt", "x.rj", "--check", "--write"), ("check", "x.c"),
                      ("run", "-o", "x"), ("unknown",), ("build", "x.rj", "-o")]:

@@ -25,7 +25,7 @@ string signature(const Decl &d) {
 void Lower::line(const string &text) { code += string(4 * indent, ' ') + text + "\n"; }
 string Lower::site(const Token &t) {
     uses.insert("error");
-    return to_string(t.at.line) + ", " + to_string(t.at.column);
+    return "RJ_FILE_" + to_string(t.at.file) + ", " + to_string(t.at.line) + ", " + to_string(t.at.column);
 }
 string Lower::trap(const Token &t, string id, string message) {
     return "rj_error(" + site(t) + ", " + cstr(id) + ", " + cstr(message) + ");";
@@ -246,7 +246,7 @@ void Lower::check_graph() {
     for (auto &it : names) visit(it.second->name);
 }
 
-string Lower::generate(const vector<Decl> &program, const string &file, bool machine) {
+string Lower::generate(const vector<Decl> &program, const vector<string> &files, bool machine) {
     static const std::set<string> builtins = {
         "print", "write", "assert", "argc", "arg", "parse_u64", "len", "read_byte", "write_byte",
         "send", "try_send", "pending", "discard", "step", "drain"
@@ -283,11 +283,11 @@ string Lower::generate(const vector<Decl> &program, const string &file, bool mac
     line("return 0;");
     --indent;
     line("}");
-    return runtime(file, machine, uses) + prototypes + "\n" +
+    return runtime(files, machine, uses) + prototypes + "\n" +
            scheduler(agents, uses.count("discard")) + code;
 }
 
-string compile(const vector<Token> &tokens, const string &file, bool machine) {
-    return Lower().generate(parse(tokens), file, machine);
+string compile(const vector<Decl> &program, const vector<string> &files, bool machine) {
+    return Lower().generate(program, files, machine);
 }
 }
