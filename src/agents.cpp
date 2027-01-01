@@ -1,9 +1,12 @@
 #include "lower.hpp"
 
 namespace rj {
-string scheduler(const vector<Mailbox> &agents, bool discard, bool forwards) {
+string scheduler(const vector<Mailbox> &agents, bool discard, bool forwards, bool partial) {
     if (agents.empty()) return "";
     const bool multiple = agents.size() > 1;
+    // If the only drain requests cover the entire queue and handlers cannot
+    // send, every batch starts at zero. No ring head or modulo is needed.
+    const bool full = !multiple && !forwards && !partial;
     const auto count = to_string(agents.size());
     string c;
     if (multiple) {
@@ -34,7 +37,7 @@ static void rj_schedule(unsigned id) {
         string q = "q_" + name, type = ctype(d.params[0].type);
         string stored = d.params[0].type == Type::number ? "uint" + to_string(width * 8) + "_t" : type;
         c += "static struct { unsigned ";
-        if (width) c += "first, ";
+        if (width && !full) c += "first, ";
         c += "used; ";
         if (width) c += stored + " data[" + cap + "]; ";
         c += "} " + q + ";\n";
@@ -42,13 +45,25 @@ static void rj_schedule(unsigned id) {
         c += "static bool push_" + name + "(" + type + " message) {\n";
         c += "    if (" + q + ".used == " + cap + ") return false;\n";
         if (multiple) c += "    if (!" + q + ".used) rj_schedule(" + id + ");\n";
-        if (width) c += "    " + q + ".data[(" + q + ".first + " + q + ".used) % " + cap + "] = message;\n";
+        if (width) {
+            string pos = full ? q + ".used" : "(" + q + ".first + " + q + ".used) % " + cap;
+            c += "    " + q + ".data[" + pos + "] = message;\n";
+        }
         c += "    ++" + q + ".used;\n    return true;\n}\n";
         if (discard) {
             c += "static void drop_" + name + "(void) {\n";
             if (multiple) c += "    if (" + q + ".used) rj_remove(" + id + ");\n";
-            if (width) c += "    " + q + ".first = 0;\n";
+            if (width && !full) c += "    " + q + ".first = 0;\n";
             c += "    " + q + ".used = 0;\n}\n";
+        }
+        if (full) {
+            c += "static bool rj_drain(uint64_t turns) {\n";
+            c += "    (void)turns;\n";
+            c += "    unsigned count = " + q + ".used;\n";
+            c += "    " + q + ".used = 0;\n";
+            string arg = width ? q + ".data[i]" : "0";
+            c += "    for (unsigned i = 0; i < count; ++i) f_" + name + "(" + arg + ");\n";
+            return c + "    return true;\n}\n\n";
         }
         // Remove the message before invoking user code, so even capacity-one
         // mailboxes can accept a self-send. Rotate any backlog before new work.

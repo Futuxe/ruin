@@ -374,7 +374,7 @@ Compilation Lower::generate(const vector<Decl> &program, const vector<string> &f
     --indent;
     line("}");
     result.code = runtime(files, machine, uses) + prototypes + "\n";
-    result.code += scheduler(boxes, uses.count("discard"), forwards);
+    result.code += scheduler(boxes, uses.count("discard"), forwards, uses.count("partial"));
     result.code += code;
     return result;
 }

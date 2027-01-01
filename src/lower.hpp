@@ -14,7 +14,7 @@ struct Mailbox {
     const Decl *decl;
     unsigned width;
 };
-string scheduler(const vector<Mailbox> &boxes, bool discard, bool forwards);
+string scheduler(const vector<Mailbox> &boxes, bool discard, bool forwards, bool partial);
 string runtime(const vector<string> &files, bool machine, const std::set<string> &uses);
 
 // Name resolution, type checking and lowering share a walk. Code is buffered

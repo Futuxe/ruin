@@ -496,6 +496,21 @@ class Ruin(unittest.TestCase):
         self.assertEqual(json.loads(self.cli("check", self.file, "--resources").stdout)["payload_bytes"], 0)
         self.assertNotIn(b"data[", self.cli("build", self.file, "--emit-c").stdout)
 
+    def test_whole_batches_and_dynamic_limit(self):
+        src = """agent out(n:u64) capacity 3 {write(n);}
+            fn main(){send(out,1); send(out,2); discard(out);send(out,3);
+                assert(drain(4));send(out,4);send(out,5);send(out,6);
+                assert(!try_send(out,7));assert(drain(3));assert(drain(3));}"""
+        self.assertEqual(self.output(src), "3456")
+        self.assertNotIn(b".first", self.cli("build", self.file, "--emit-c").stdout)
+        dynamic = src.replace("assert(drain(3));assert(drain(3));",
+                              "assert(!drain(parse_u64(arg(0))));print(pending(out));assert(drain(3));")
+        self.assertEqual(self.output(dynamic, "1"), "342\n56")
+        self.assertIn(b".first", self.cli("build", self.file, "--emit-c").stdout)
+        limited = src.replace("assert(drain(3));assert(drain(3));",
+                              "assert(!drain(2));print(pending(out));assert(drain(3));")
+        self.assertEqual(self.output(limited), "3451\n6")
+
     def test_single_agent(self):
         s = """agent down(n:u64) capacity 1 { write(n); if n>1 {send(down,n-1);} }
         fn main(){ send(down,4); assert(drain(4)); send(down,9); discard(down); }"""

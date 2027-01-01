@@ -147,11 +147,15 @@ Value Lower::agent_call(const Node &n) {
     if (!has_agents) fail(t.at, "E324", "declare an agent before using messaging");
     if (name == "step") {
         arity(n, 0);
+        uses.insert("partial");
         return temp(Type::boolean, agents.empty() ? "false" : "rj_step()");
     }
     if (name == "drain") {
         arity(n, 1);
         auto limit = expect(n.args[0], Type::number);
+        if (agents.size() == 1 && (n.args[0].tok.kind != Kind::number ||
+                                   number(n.args[0].tok) < agents[0]->capacity))
+            uses.insert("partial");
         return temp(Type::boolean, agents.empty() ? "true" : "rj_drain(" + limit + ")");
     }
     arity(n, send ? 2 : 1);
