@@ -57,6 +57,51 @@ static uint64_t rj_parse(const char *s, const char *file, int l, int col) {
     return n;
 }
 )C";
+    if (uses.count("add")) c += R"C(
+static int64_t rj_add(int64_t a, int64_t b, const char *f, int l, int col) {
+#if (defined(__GNUC__) || defined(__clang__)) && !defined(RJ_PORTABLE_MATH)
+    int64_t result;
+    if (!__builtin_add_overflow(a, b, &result)) return result;
+#else
+    if (!((b > 0 && a > INT64_MAX - b) || (b < 0 && a < INT64_MIN - b))) return a + b;
+#endif
+    rj_error(f, l, col, "R110", "signed integer overflow");
+}
+)C";
+    if (uses.count("sub")) c += R"C(
+static int64_t rj_sub(int64_t a, int64_t b, const char *f, int l, int col) {
+#if (defined(__GNUC__) || defined(__clang__)) && !defined(RJ_PORTABLE_MATH)
+    int64_t result;
+    if (!__builtin_sub_overflow(a, b, &result)) return result;
+#else
+    if (!((b > 0 && a < INT64_MIN + b) || (b < 0 && a > INT64_MAX + b))) return a - b;
+#endif
+    rj_error(f, l, col, "R110", "signed integer overflow");
+}
+)C";
+    if (uses.count("mul")) c += R"C(
+static int64_t rj_mul(int64_t a, int64_t b, const char *f, int l, int col) {
+#if (defined(__GNUC__) || defined(__clang__)) && !defined(RJ_PORTABLE_MATH)
+    int64_t result;
+    if (!__builtin_mul_overflow(a, b, &result)) return result;
+#else
+    if (a == 0 || b == 0) return 0;
+    if (a > 0 ? (b > 0 ? a <= INT64_MAX / b : b >= INT64_MIN / a)
+              : (b > 0 ? a >= INT64_MIN / b : a >= INT64_MAX / b)) return a * b;
+#endif
+    rj_error(f, l, col, "R110", "signed integer overflow");
+}
+)C";
+    if (uses.count("parse_i64")) c += R"C(
+static int64_t rj_signed(const char *s, const char *f, int l, int col) {
+    bool negative = *s == '-';
+    uint64_t magnitude = rj_parse(s + negative, f, l, col);
+    if (magnitude > (uint64_t)INT64_MAX + negative)
+        rj_error(f, l, col, "R108", "value outside signed integer range");
+    if (magnitude > INT64_MAX) return INT64_MIN;
+    return negative ? -(int64_t)magnitude : (int64_t)magnitude;
+}
+)C";
     if (uses.count("read")) c += R"C(
 static uint64_t rj_read(const char *file, int l, int col) {
     int c = RJ_GET();

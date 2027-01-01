@@ -1,0 +1,15 @@
+import "lib/temperature.rj";
+
+agent display(celsius: i64) capacity 5 {
+    write(celsius);
+    write(" C = ");
+    write(fahrenheit(celsius));
+    print(" F");
+}
+
+fn main() {
+    for tick in -2..3i64 {
+        send(display, tick * 10i64);
+    }
+    assert(drain(5));
+}

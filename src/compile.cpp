@@ -1,9 +1,11 @@
 #include "lower.hpp"
+#include <charconv>
 
 namespace rj {
 string ctype(Type t) {
     switch (t) {
         case Type::number: return "uint64_t";
+        case Type::integer: return "int64_t";
         case Type::boolean: return "bool";
         case Type::str: return "const char *";
         default: return "void";
@@ -58,6 +60,17 @@ Binding Lower::lookup(const Token &name) {
 Value Lower::literal(const Token &t) {
     if (t.kind == Kind::literal) return {Type::str, emitting ? cstr(unquote(t)) : string{}};
     if (t.kind == Kind::number) return {Type::number, "UINT64_C(" + to_string(number(t)) + ")"};
+    if (t.kind == Kind::signed_number) {
+        auto end = t.text.data() + t.text.size();
+        if (t.text.size() >= 3 && t.text.compare(t.text.size() - 3, 3, "i64") == 0) end -= 3;
+        int64_t value;
+        auto parsed = std::from_chars(t.text.data(), end, value);
+        if (parsed.ec != std::errc{} || parsed.ptr != end)
+            fail(t.at, "E202", "literal outside the i64 range");
+        if (value == INT64_MIN) return {Type::integer, "INT64_MIN"};
+        return {Type::integer, string(value < 0 ? "(-INT64_C(" : "(INT64_C(") +
+                to_string(value < 0 ? -value : value) + "))"};
+    }
     if (t.text == "true" || t.text == "false") return {Type::boolean, t.text};
     fail(t.at, "E303", "state initializer must be a scalar literal");
 }
@@ -78,6 +91,12 @@ string Lower::element(const Node &n) {
     return b.value.code + "[" + index + "]";
 }
 
+Value Lower::checked_math(const Token &t, const string &x, const string &y) {
+    string fn = t.text == "+" ? "add" : t.text == "-" ? "sub" : "mul";
+    uses.insert(fn);
+    return temp(Type::integer, "rj_" + fn + "(" + x + ", " + y + ", " + site(t) + ")");
+}
+
 Value Lower::expr(const Node &n) {
     const auto &op = n.tok.text;
     if (n.op == Op::value) {
@@ -92,7 +111,10 @@ Value Lower::expr(const Node &n) {
         if (v.type == Type::unit) fail(n.tok.at, "E306", "this call produces no value");
         return v;
     }
-    if (n.op == Op::unary) return temp(Type::boolean, "!" + expect(n.args[0], Type::boolean));
+    if (n.op == Op::unary) {
+        if (op == "-") return checked_math(n.tok, "0", expect(n.args[0], Type::integer));
+        return temp(Type::boolean, "!" + expect(n.args[0], Type::boolean));
+    }
     auto &lhs = n.args[0];
     auto &rhs = n.args[1];
     // Materialize each effectful operation before combining operands in C.
@@ -115,15 +137,23 @@ Value Lower::expr(const Node &n) {
         }
         return temp(Type::boolean, left.code + " " + op + " " + right);
     }
-    auto left = expect(lhs, Type::number);
-    auto right = expect(rhs, Type::number);
+    auto value = expr(lhs);
+    if (value.type != Type::number && value.type != Type::integer)
+        fail(lhs.tok.at, "E304", "expected u64 or i64, got " + type_name(value.type));
+    auto left = value.code;
+    auto right = expect(rhs, value.type);
+    if (value.type == Type::integer && (op == "+" || op == "-" || op == "*"))
+        return checked_math(n.tok, left, right);
     if (op == "/" || op == "%") {
         // A variable divisor also avoids a C diagnostic on a literal zero.
-        right = temp(Type::number, right).code;
+        right = temp(value.type, right).code;
         line("if (!" + right + ") " + trap(n.tok, "R102", "division by zero"));
+        if (value.type == Type::integer)
+            line("if (" + left + " == INT64_MIN && " + right + " == -1) " +
+                 trap(n.tok, "R110", "signed integer overflow"));
     }
     bool cmp = op == "<" || op == ">" || op == "<=" || op == ">=";
-    return temp(cmp ? Type::boolean : Type::number, left + " " + op + " " + right);
+    return temp(cmp ? Type::boolean : value.type, left + " " + op + " " + right);
 }
 
 bool Lower::statements(const vector<Node> &block, bool scoped) {
@@ -131,7 +161,7 @@ bool Lower::statements(const vector<Node> &block, bool scoped) {
     bool returned = false;
     for (const auto &n : block) {
         auto &t = n.tok;
-        if (returned) fail(t.at, "E307", "unreachable statement after return");
+        if (returned) fail(t.at, "E307", "unreachable statement after control transfer");
         switch (n.op) {
         case Op::bind: {
             bool state = n.args[0].tok.text == "state";
@@ -191,16 +221,41 @@ bool Lower::statements(const vector<Node> &block, bool scoped) {
             auto test = expect(n.args[0], Type::boolean);
             line("if (" + test + ") {");
             ++indent;
-            bool yes = statements(n.body);
+            bool yes = statements(n.blocks->body);
             --indent;
-            if (!n.other.empty()) {
+            if (!n.blocks->other.empty()) {
                 line("} else {");
                 ++indent;
-                bool no = statements(n.other);
+                bool no = statements(n.blocks->other);
                 --indent;
                 returned = yes && no;
             }
             line("}");
+            break;
+        }
+        case Op::control:
+            if (!loops) fail(t.at, "E327", t.text + " requires an enclosing loop");
+            line(t.text + ";");
+            returned = true;
+            break;
+        case Op::range: {
+            auto start = expr(n.args[0]);
+            if (start.type != Type::integer && start.type != Type::number)
+                fail(n.args[0].tok.at, "E304", "expected an integer range");
+            auto first = temp(start.type, start.code);
+            auto end = temp(start.type, expect(n.args[1], start.type));
+            string id = "v_" + t.text;
+            scopes.emplace_back();
+            bind(t, {{start.type, id}, false});
+            line("for (" + ctype(start.type) + " " + id + " = " + first.code + "; " +
+                 id + " < " + end.code + "; ++" + id + ") {");
+            ++indent;
+            ++loops;
+            statements(n.blocks->body);
+            --loops;
+            --indent;
+            line("}");
+            scopes.pop_back();
             break;
         }
         case Op::loop: {
@@ -208,7 +263,9 @@ bool Lower::statements(const vector<Node> &block, bool scoped) {
             ++indent;
             auto test = expect(n.args[0], Type::boolean);
             line("if (!" + test + ") break;");
-            statements(n.body);
+            ++loops;
+            statements(n.blocks->body);
+            --loops;
             --indent;
             line("}");
             break;
@@ -239,7 +296,7 @@ void Lower::function(const Decl &d) {
 
 Compilation Lower::generate(const vector<Decl> &program, const vector<string> &files, bool machine, bool check) {
     static const std::set<string> builtins = {
-        "print", "write", "assert", "argc", "arg", "parse_u64", "len", "read_byte", "write_byte", "read_into", "write_from",
+        "print", "write", "assert", "argc", "arg", "parse_u64", "parse_i64", "to_i64", "to_u64", "len", "read_byte", "write_byte", "read_into", "write_from",
         "send", "try_send", "pending", "discard", "step", "drain"
     };
     string prototypes;

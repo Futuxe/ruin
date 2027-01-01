@@ -1,22 +1,28 @@
 #pragma once
 #include "ruin.hpp"
+#include <memory>
+#include <utility>
 
 namespace rj {
-enum class Type { unit, number, boolean, str, buffer, bytes };
+enum class Type { unit, number, integer, boolean, str, buffer, bytes };
 string type_name(Type type);
 uint64_t number(const Token &t);
 string unquote(const Token &t);
 
 enum class Op {
     value, call, index, binary, unary,
-    bind, buffer, assign, store, branch, loop, result, discard
+    bind, buffer, assign, store, branch, loop, range, control, result, discard
 };
+struct Node;
+struct Blocks { vector<Node> body, other; };
 struct Node {
-    Op op;
     Token tok;
-    vector<Node> args{};
-    vector<Node> body{}, other{};
+    vector<Node> args;
+    // Statements with nested blocks are rare relative to leaf expressions.
+    std::unique_ptr<Blocks> blocks;
+    Op op;
     Type annotation = Type::unit;
+    Node(Op kind, Token token) : tok(std::move(token)), op(kind) {}
 };
 struct Param { Token name; Type type; };
 struct Decl {

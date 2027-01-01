@@ -64,7 +64,8 @@ class Ruin(unittest.TestCase):
 
     def test_examples(self):
         cases = {"hello": "Hello, Ruin!", "agents": "24\n42", "squares": "49",
-                 "gcd": "usage: gcd NUMBER NUMBER", "copy": "", "block_copy": ""}
+                 "gcd": "usage: gcd NUMBER NUMBER", "copy": "", "block_copy": "",
+                 "temperatures": "-20 C = -4 F\n-10 C = 14 F\n0 C = 32 F\n10 C = 50 F\n20 C = 68 F"}
         for file in EXAMPLES.glob("*.rj"):
             with self.subTest(file=file.name):
                 self.cli("fmt", "--check", file)
@@ -167,6 +168,86 @@ class Ruin(unittest.TestCase):
         self.error("fn main(){bytes a[1];buffer b[4096];}", "E308")
         src = self.put("fn main(){bytes a[12];buffer b[3];}")
         self.assertEqual(json.loads(self.cli("check", src, "--resources").stdout)["buffer_bytes"], 36)
+
+    def test_signed_math(self):
+        src = """fn main(){
+            let n: i64 = parse_i64(arg(0));
+            print(n); print(-n); print(n / 3i64); print(n % 3i64);
+            print(to_i64(3) * n + 4i64 - -2);
+            print(to_u64(-n));
+            print(parse_i64("-9223372036854775808"));
+            print(9223372036854775807i64);
+        }"""
+        self.assertEqual(self.output(src, "-8"),
+                         "-8\n8\n-2\n-2\n-18\n8\n-9223372036854775808\n9223372036854775807\n")
+        self.cli("fmt", self.file, "--write")
+        self.cli("fmt", self.file, "--check")
+
+    def test_signed_failures(self):
+        for expression, code in [
+            ("9223372036854775808i64", "E202"), ("-9223372036854775809", "E202"),
+            ("1 + -1", "E304"), ("-1 < 0", "E304"), ("to_i64(18446744073709551615)", "R110"),
+            ("to_u64(-1)", "R110"), ("9223372036854775807i64 + 1i64", "R110"),
+            ("-9223372036854775808 - 1i64", "R110"), ("-9223372036854775808 * -1", "R110"),
+            ("-9223372036854775808 / -1", "R110"), ("-9223372036854775808 % -1", "R110"),
+            ("-(-9223372036854775808)", "R110"), ("5i64 / 0i64", "R102"),
+            ('parse_i64("-9223372036854775809")', "R108"), ('parse_i64("-")', "R108"),
+        ]:
+            with self.subTest(expression=expression):
+                self.error("fn main(){print(" + expression + ");}", code, code.startswith("R"))
+
+    def test_signed_portable_backend(self):
+        body = """fn main(){
+            let a = parse_i64(arg(0));
+            let b = parse_i64(arg(1));
+            if arg(2) == "+" {print(a+b);} else {
+                if arg(2) == "-" {print(a-b);} else {print(a*b);}
+            }
+        }"""
+        cfile = self.cwd / "portable.c"
+        binary = self.cwd / ("portable" + EXT)
+        self.cli("build", self.put(body), "--emit-c", "-o", cfile)
+        compiler = os.environ.get("CC") or ("gcc" if os.name == "nt" else "cc")
+        subprocess.run([compiler, "-std=c11", "-O2", "-DRJ_PORTABLE_MATH", cfile, "-o", binary],
+                       check=True, timeout=30)
+        low, high = -(1 << 63), (1 << 63) - 1
+        for a, b in [(low, -1), (high, 1), (low, 1), (low, low), (-3, -7), (0, low),
+                     (-9, high), (high, -2), (5, -7), (0, 0), (high, high), (2, low)]:
+            for op, value in [("+", a + b), ("-", a - b), ("*", a * b)]:
+                with self.subTest(a=a, b=b, op=op):
+                    p = subprocess.run([binary, str(a), str(b), op], capture_output=True, timeout=10)
+                    if low <= value <= high:
+                        self.assertEqual(p.returncode, 0)
+                        self.assertEqual(int(p.stdout), value)
+                    else:
+                        self.assertEqual(p.returncode, 4)
+                        self.assertIn(b"R110", p.stderr)
+
+    def test_ranges(self):
+        body = """fn bound(x:u64)->u64{write(x);return x;}
+        fn main(){
+            for i in bound(0)..bound(5){
+                if i==1{continue;}
+                if i==4{break;}
+                write(i);
+            }
+            print("");
+            var n=3;
+            for x in 0..n{n=0;write(x);}
+            for x in 5..0{assert(false);}
+            for i in -1..2i64{write(i);}
+            for i in 18446744073709551614..18446744073709551615{write("!");}
+            var z=0;
+            while true{z=z+1;if z==2{break;}continue;}
+            print(z);
+        }"""
+        self.assertEqual(self.output(body), "05023\n012-101!2\n")
+        self.cli("fmt", self.file, "--write")
+        self.cli("fmt", self.file, "--check")
+        self.error("fn main(){break;}", "E327")
+        self.error("fn main(){continue;}", "E327")
+        self.error("fn main(){for i in -2..2 {}}", "E304")
+        self.error("fn main(){for i in 0..2 {i=1;}}", "E309")
 
     def test_binary_stdio(self):
         payload = bytes(range(256)) * 30

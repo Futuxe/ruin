@@ -24,7 +24,7 @@ class Lower {
     bool emitting = true, has_agents = false;
     const Decl *current = nullptr;
     string code;
-    int indent = 0, serial = 0;
+    int indent = 0, serial = 0, loops = 0;
     uint64_t local_bytes = 0;
 
     void line(const string &text);
@@ -35,6 +35,7 @@ class Lower {
     Binding lookup(const Token &name);
     Value literal(const Token &t);
     Value expr(const Node &n);
+    Value checked_math(const Token &t, const string &x, const string &y);
     string expect(const Node &n, Type type);
     string element(const Node &n);
     Value call(const Node &n);

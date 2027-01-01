@@ -20,9 +20,11 @@ void Lower::mark_reachable() {
                                        name == "pending" || name == "discard"))
                     mark(n.args.front().tok.text);
             }
-            self(self, n.args);
-            self(self, n.body);
-            self(self, n.other);
+            if (!n.args.empty()) self(self, n.args);
+            if (n.blocks) {
+                self(self, n.blocks->body);
+                self(self, n.blocks->other);
+            }
         }
     };
     mark("main");

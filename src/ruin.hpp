@@ -21,7 +21,7 @@ struct Error {
     throw Error{at, code, message};
 }
 
-enum class Kind { word, number, literal, symbol, comment, end };
+enum class Kind { word, number, signed_number, literal, symbol, comment, end };
 struct Token { Kind kind; string text; Site at; };
 vector<Token> lex(const string &source, size_t file = 0);
 string cstr(const string &value);

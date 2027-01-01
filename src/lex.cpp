@@ -78,6 +78,13 @@ vector<Token> lex(const string &s, size_t file) {
         } else if (digit(c)) {
             while (digit(s[i])) take();
             kind = Kind::number;
+            if (s.compare(i, 3, "i64") == 0) {
+                take(); take(); take();
+                kind = Kind::signed_number;
+            }
+        } else if (c == '.' && s[i] == '.') {
+            take();
+            kind = Kind::symbol;
         } else if (c == '/' && s[i] == '/') {
             while (i < s.size() && s[i] != '\n' && s[i] != '\r') take();
             kind = Kind::comment;

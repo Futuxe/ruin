@@ -17,9 +17,10 @@ Value Lower::call(const Node &n) {
         auto v = expr(a[0]);
         bool nl = name == "print";
         string io;
-        if (v.type == Type::number)
-            io = "printf(\"%\" PRIu64 " + cstr(nl ? "\n" : "") + ", " + v.code + ")";
-        else {
+        if (v.type == Type::number || v.type == Type::integer) {
+            string spec = v.type == Type::number ? "PRIu64" : "PRId64";
+            io = "printf(\"%\" " + spec + " " + cstr(nl ? "\n" : "") + ", " + v.code + ")";
+        } else {
             auto s = v.type == Type::str ? v.code : "(" + v.code + " ? \"true\" : \"false\")";
             io = nl ? "puts(" + s + ")" : "fputs(" + s + ", stdout)";
         }
@@ -44,10 +45,23 @@ Value Lower::call(const Node &n) {
         return temp(Type::str, "(rj_argc > 0 && " + i + " < (uint64_t)(rj_argc - 1)) ? rj_argv[" +
                                i + " + 1] : \"\"");
     }
-    if (name == "parse_u64") {
+    if (name == "to_i64" || name == "to_u64") {
+        arity(n, 1);
+        bool to_signed = name == "to_i64";
+        auto x = expect(a[0], to_signed ? Type::number : Type::integer);
+        line("if (" + x + (to_signed ? " > INT64_MAX" : " < 0") + ") " +
+             trap(t, "R110", "integer conversion out of range"));
+        return temp(to_signed ? Type::integer : Type::number,
+                    string(to_signed ? "(int64_t)" : "(uint64_t)") + x);
+    }
+    if (name == "parse_u64" || name == "parse_i64") {
         arity(n, 1);
         uses.insert("parse");
         auto s = expect(a[0], Type::str);
+        if (name == "parse_i64") {
+            uses.insert("parse_i64");
+            return temp(Type::integer, "rj_signed(" + s + ", " + site(t) + ")");
+        }
         return temp(Type::number, "rj_parse(" + s + ", " + site(t) + ")");
     }
     if (name == "len") {

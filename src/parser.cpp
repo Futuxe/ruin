@@ -6,6 +6,7 @@ namespace rj {
 string type_name(Type t) {
     switch (t) {
         case Type::number: return "u64";
+        case Type::integer: return "i64";
         case Type::boolean: return "bool";
         case Type::str: return "str";
         case Type::buffer: return "buffer";
@@ -52,7 +53,7 @@ class Parser {
     Token name() {
         static const std::unordered_set<string> reserved = {
             "import", "fn", "agent", "state", "capacity", "let", "var", "buffer", "bytes",
-            "if", "else", "while", "return", "true", "false", "u64", "bool", "str"
+            "if", "else", "while", "for", "in", "break", "continue", "i64", "return", "true", "false", "u64", "bool", "str"
         };
         auto t = peek();
         if (t.kind != Kind::word || reserved.count(t.text))
@@ -62,9 +63,10 @@ class Parser {
     }
     Type type() {
         if (eat("u64")) return Type::number;
+        if (eat("i64")) return Type::integer;
         if (eat("bool")) return Type::boolean;
         if (eat("str")) return Type::str;
-        fail(peek().at, "E203", "expected type u64, bool or str");
+        fail(peek().at, "E203", "expected type u64, i64, bool or str");
     }
     Token size() {
         Token n = peek();
@@ -80,12 +82,17 @@ class Parser {
             need(")");
             return n;
         }
-        if (eat("!")) {
+        if (eat("!") || eat("-")) {
+            if (t.text == "-" && (peek().kind == Kind::number || peek().kind == Kind::signed_number)) {
+                t.kind = Kind::signed_number;
+                t.text += tokens[i++].text;
+                return {Op::value, t};
+            }
             Node n{Op::unary, t};
             n.args.push_back(expression(7));
             return n;
         }
-        if (t.kind == Kind::literal || t.kind == Kind::number ||
+        if (t.kind == Kind::literal || t.kind == Kind::number || t.kind == Kind::signed_number ||
             t.text == "true" || t.text == "false") {
             ++i;
             return {Op::value, t};
@@ -145,14 +152,30 @@ class Parser {
             need("]"); need(";");
             return n;
         }
+        if (eat("break") || eat("continue")) {
+            need(";");
+            return {Op::control, t};
+        }
+        if (eat("for")) {
+            Node n{Op::range, name()};
+            need("in");
+            n.args.push_back(expression());
+            need("..");
+            n.args.push_back(expression());
+            need("{");
+            n.blocks = std::make_unique<Blocks>();
+            n.blocks->body = block(level + 1);
+            return n;
+        }
         if (eat("if") || eat("while")) {
             Node n{t.text == "if" ? Op::branch : Op::loop, t};
             n.args.push_back(expression());
             need("{");
-            n.body = block(level + 1);
+            n.blocks = std::make_unique<Blocks>();
+            n.blocks->body = block(level + 1);
             if (n.op == Op::branch && eat("else")) {
                 need("{");
-                n.other = block(level + 1);
+                n.blocks->other = block(level + 1);
             }
             return n;
         }

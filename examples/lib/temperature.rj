@@ -1,0 +1,3 @@
+fn fahrenheit(celsius: i64) -> i64 {
+    return celsius * 9i64 / 5i64 + 32i64;
+}

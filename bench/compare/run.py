@@ -18,7 +18,7 @@ from bench.measure import cpu, oracle
 HERE = ROOT / "bench/compare"
 CC = os.environ.get("CC", "clang")
 RUSTC = os.environ.get("RUSTC", "rustc")
-COUNT = 33554432
+COUNT = 134217728
 REPEATS = 21
 
 
@@ -38,8 +38,8 @@ def benchmark(tmp):
     package = tmp / "fold"
     shutil.copytree(HERE / "fold", package)
     compilers = {
-        "ruin": [str(ROOT / "ruin"), "build", "bench/direct.rj", "--speed"],
-        "c": [CC, "-std=c11", "-O3", "bench/direct.c"],
+        "ruin": [str(ROOT / "ruin"), "build", "bench/compare/direct.rj", "--speed"],
+        "c": [CC, "-std=c11", "-O3", "bench/compare/direct.c"],
         "rust": [RUSTC, "-C", "opt-level=3", "bench/compare/direct.rs"],
         "blood": ["blood", "build", "--release"],
     }
@@ -56,7 +56,7 @@ def benchmark(tmp):
         build, _ = invoke([*args, "-o", dest], package if name == "blood" else ROOT)
         # Compare equally stripped files. Never include a build or strip in runtime samples.
         invoke(["strip", dest])
-        for count in (1, 257, 65537):
+        for count in (0, 1, 257, 65537):
             invoke([dest, str(count)], expected=oracle(count))
         invoke([dest, str(COUNT)], expected=expected)
         result = dict(version=version, flags=args[1:], first_build_ms=round(build, 3),
