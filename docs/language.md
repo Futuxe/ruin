@@ -1,4 +1,4 @@
-# Ruin 0.4 language and standard library
+# Ruin 0.5 language and standard library
 
 Each UTF-8 file with a `.rj` suffix contains declarations in any order. Exactly one entry point must be `fn main() { ... }`. Write ASCII names matching `[A-Za-z_][A-Za-z_0-9]*`. Names are case-sensitive. Use LF or CRLF, no byte order mark and no NUL bytes. A double slash starts a line comment. Whitespace separates tokens. Statements have a semicolon except after a block.
 
@@ -33,7 +33,7 @@ fn main() {
 - Scalar and struct arguments are immutable values. Array arguments borrow mutable storage. A function without a result type can end naturally or use `return;`. Every path in a typed function must return a matching value or terminate with fail. The checker conservatively assumes a loop can execute zero times.
 - Bind once with `let` and use `var` for reassignment. Both require an initializer. The optional annotation checks its type. Blocks have lexical scope. Redeclaring a visible binding is an error. Separate sibling blocks can reuse names.
 - Calls may refer forward. A call returning a value must use that value. A call with no result is a statement. Direct and mutual recursion are rejected. Only the runtime can call main. Structs, functions and agents share one declaration namespace with builtins.
-- Keywords are `struct`, `list`, `extern`, `import`, `for`, `in`, `break`, `continue`, `bytes`, `i64`, `fn`, `agent`, `state`, `capacity`, `let`, `var`, `buffer`, `if`, `else`, `while`, `return`, `true`, `false`, `u64`, `bool` and `str`.
+- Keywords are `arena`, `struct`, `list`, `extern`, `import`, `for`, `in`, `break`, `continue`, `bytes`, `i64`, `fn`, `agent`, `state`, `capacity`, `let`, `var`, `buffer`, `if`, `else`, `while`, `return`, `true`, `false`, `u64`, `bool` and `str`.
 
 ## Ranges and loops
 
@@ -123,7 +123,7 @@ See [structured data and CPU work](data.md) for struct syntax, list lifetimes, m
 
 ## Builtins
 
-These functions are available without imports. The compiler emits helper code on demand. Calls use buffered C streams. The host may allocate internal I/O buffers. Only list operations request heap storage for Ruin data. Only parallel_map launches computation workers. Native libraries can do both independently.
+These functions are available without imports. The compiler emits helper code on demand. Calls use buffered C streams. The host may allocate internal I/O buffers. Lists and arenas can request heap storage for Ruin data. Only parallel_map launches computation workers. Native libraries can do both independently.
 
 | Call | Result | Behavior |
 | --- | --- | --- |
@@ -136,6 +136,9 @@ These functions are available without imports. The compiler emits helper code on
 | `put_str(dst, offset, s)` | u64 | Copy string bytes without a terminator. Return the number written. Linear in string length |
 | `copy_bytes(dst, offset, src, first, n)` | void | Move n bytes starting at first into dst at offset. Overlap is supported. O(n) |
 | `fill_bytes(dst, offset, n, value)` | void | Set n bytes to value in 0–255. O(n) |
+| `invert_bytes(data, n)` | void | Invert all bits of the first n bytes in place. Every channel including alpha is affected |
+| `lower_ascii(data, n)` | void | Change A–Z to a–z in the first n bytes. Leave other bytes unchanged |
+| `mix_pcm16(dst, src, n)` | void | Add signed little-endian 16-bit samples into dst, clamping each sum to −32768…32767. n counts bytes and must be even (R116). Aliasing doubles each sample with saturation |
 | `find_byte(data, n, value)` | u64 | First matching offset within the initial n bytes, or n if absent. O(n) worst case |
 | `fail("message")` | never returns | Stop with R111, status 4 and the literal message on stderr. No dynamic message values |
 | `argc()` | u64 | Number of program arguments, excluding the executable |
@@ -149,6 +152,8 @@ These functions are available without imports. The compiler emits helper code on
 | `assert(test)` | void | Require bool. R105 on false, including optimized builds |
 
 Bulk byte functions require bytes arrays and u64 offsets, counts and values. Zero-length ranges can start at capacity. Invalid spans trap with R101 before mutation. Byte values above 255 trap with R106.
+
+The three media operations run in linear time with constant scratch space. They operate on raw bytes. Supply decoded pixels or samples yourself. Under `--speed` the emitted C selects SSE2 or little-endian AArch64 NEON when the target advertises support, with a portable tail and fallback. There is no runtime CPU probing. For comparisons, compile the same emitted C with `-DRJ_SCALAR` to disable explicit intrinsics. The C compiler can still vectorize.
 
 On Linux, single-byte I/O uses unlocked C stream operations on the calling thread. Parallel kernels cannot perform I/O. Block I/O uses fread and fwrite. Output functions check reported stream failures and flush stdout at normal exit. R104 indicates a write or flush error. A host signal such as SIGPIPE can terminate the process first. On Windows, using a byte builtin requests binary mode for that stream for the whole program. Text-only output follows native newline conventions. Command-line strings use the host narrow-character encoding.
 

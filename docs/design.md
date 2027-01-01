@@ -1,6 +1,6 @@
 # Ruin design
 
-See the [0.4 design](0.4-design.md) for scoped lists, struct messages and worker threads, and the [application design](apps-design.md) for native integration.
+See the [0.5 design](0.5-design.md) for SIMD, arenas, reusable threads, TCP, accelerated rendering and incremental builds. See the [0.4 design](0.4-design.md) for scoped lists, struct messages and worker threads, and the [application design](apps-design.md) for native integration.
 
 ## Original 0.1 scope
 

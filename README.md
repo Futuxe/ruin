@@ -1,4 +1,4 @@
-# Ruin 0.4.0
+# Ruin 0.5.0
 
 Ruin is an experimental, statically typed language for native programs with optional C library integration. Put a program in a `.rj` file, check it locally, then compile it with a C11 toolchain. The executable runs without Ruin installed.
 
@@ -39,16 +39,28 @@ Launch the resulting binary directly. The `run` command rebuilds on every invoca
 
 | App | What runs | Try it |
 | --- | --- | --- |
-| [Relay](apps/relay/main.rj) | Local channels, posting, search and persistent SQLite history. Choose the light X11 window or GTK | `python3 apps/build.py relay-light` |
+| [Relay](apps/relay/main.rj) | Local channels, posting, search and persistent SQLite history. Choose X11, GTK or an accelerated SDL window | `python3 apps/build.py relay-light` |
 | [Tempo](apps/player/main.rj) | Local audio files, playlist navigation, pause, volume and automatic track changes with GStreamer | `python3 apps/build.py player` |
 | [Batch](apps/batch/main.rj) | Up to eight overlapping HTTP or HTTPS GETs with bounded responses | `python3 apps/build.py batch` |
+| [Stream](apps/stream/main.rj) | Nonblocking TCP with caller-owned buffers and bounded waits | `python3 apps/build.py stream` |
 | [Fetch](apps/fetch/main.rj) | Bounded HTTP and HTTPS GET with libcurl | `python3 apps/build.py fetch` |
 
 See the [app build guide](apps/README.md) for optional Linux packages, NixOS commands, controls and tests. The apps put policy in Ruin and platform calls in explicit C adapters. They use shared system libraries. None of these libraries are required for ordinary programs.
 
 Read the [desktop and scan measurements](bench/desktop.md) for startup, CPU, peak memory, binary sizes and tradeoffs. The older [Rust, Blood and C comparison](bench/performance.md) covers two arithmetic workloads.
 
-## What's new in 0.4
+## What's new in 0.5
+
+- Process byte images, ASCII text and signed PCM16 audio in place with [checked bulk operations](docs/language.md#builtins). `--speed` enables target-specific vector code where supported.
+- Allocate a scratch region once and reuse it across batches with [scoped arenas](docs/data.md#scoped-arenas). Try `./ruin run examples/arena.rj`.
+- Add `--reuse-workers` to `build` or `run` for repeated [parallel maps](docs/data.md#parallel-processing). Threads sleep between calls and retain their stacks.
+- Try the [nonblocking TCP adapter](apps/README.md#stream) or `python3 apps/build.py relay-gpu` for the optional [SDL window](apps/README.md#accelerated-sdl-window). The X11 version used the least memory on the virtual display.
+- Request repeated builds with `./ruin build examples/temperatures.rj -o temperatures --incremental --force`. Enter `build` on each line. See [the protocol](docs/cli.md#incremental-builds).
+- When upgrading, rename identifiers using the new `arena` keyword and declarations named `invert_bytes`, `lower_ascii` or `mix_pcm16`.
+
+See [measurements and limitations](bench/features.md) and the [design](docs/0.5-design.md). The optional adapters require explicit linking. Using these development flags does not install a daemon.
+
+## Introduced in 0.4
 
 The [performance audit](bench/optimization.md) measures the compiler and generated programs separately. It covers faster byte counting under `--speed`, reduced memory during parsing and sparse call-graph storage.
 
@@ -134,6 +146,6 @@ For PowerShell include your installation's `ucrt64\bin` and the directory contai
 
 ## Scope of 0.4
 
-This is a small compiler with local imports, signed and unsigned 64-bit integers, booleans, immutable strings, flat records, fixed local buffers, bounded lists, cooperative agents and scoped parallel map. The core lacks a package manager, floating point, recursion, general async functions, growable strings and a portable GUI toolkit. Native libraries can allocate, block, use threads or perform network I/O. Their costs and safety depend on the adapter. Input and output use the host C library. Checks cover type errors, array bounds, invalid integer parsing and several resource limits. Programs can still block, exhaust the host stack or loop forever. Run trusted code only.
+This is a small compiler with local imports, signed and unsigned 64-bit integers, booleans, immutable strings, flat records, fixed local buffers, bounded lists, scoped arenas, cooperative agents and scoped parallel map. The core lacks a package manager, floating point, recursion, general async functions, growable strings and a portable GUI toolkit. Native libraries can allocate, block, use threads or perform network I/O. Their costs and safety depend on the adapter. Input and output use the host C library. Checks cover type errors, array bounds, invalid integer parsing and several resource limits. Programs can still block, exhaust the host stack or loop forever. Run trusted code only.
 
-Use `make test` for the public CLI and runtime suite. The [CI workflow](.github/workflows/test.yml) covers GCC and Clang on Linux, Apple Clang on macOS and MinGW-w64 on Windows. The [app workflow](.github/workflows/apps.yml) runs Linux GUI and loopback tests. Next priorities include structured data, asynchronous I/O, platform packaging and larger application workloads.
+Use `make test` for the public CLI and runtime suite. The [CI workflow](.github/workflows/test.yml) covers GCC and Clang on Linux, Apple Clang on macOS and MinGW-w64 on Windows. The [app workflow](.github/workflows/apps.yml) runs Linux GUI and loopback tests. Next steps include testing on physical GPUs, integrating socket readiness with UI events and tracking native dependencies for incremental builds.

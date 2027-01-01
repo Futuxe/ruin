@@ -42,7 +42,7 @@ fn main() {
 }
 ```
 
-Each list owns contiguous storage for scalar or struct values. Supply a positive literal maximum. A declaration starts with length and reserved space zero. It has a pointer and two 64-bit counters, usually 24 bytes before optimization. No element allocation happens until requested. A growth starts at four slots or the smaller declared limit. Later growth doubles the reserved capacity up to the limit. A larger reservation can skip growth steps. Overflow is checked before allocation. Reserve once for a known batch to reduce reallocations and copies.
+Each ordinary list owns contiguous storage for scalar or struct values. Supply a positive literal maximum. A declaration starts with length and reserved space zero. It has a pointer and two 64-bit counters, usually 24 bytes before optimization. No element allocation happens until requested. A growth starts at four slots or the smaller declared limit. Later growth doubles the reserved capacity up to the limit. A larger reservation can skip growth steps. Overflow is checked before allocation. Reserve once for a known batch to reduce reallocations and copies.
 
 | Operation | Return and cost |
 | --- | --- |
@@ -58,6 +58,23 @@ Each list owns contiguous storage for scalar or struct values. Supply a positive
 Growth may move all elements and briefly require both allocations. On failure existing data and capacity survive. Push is amortized constant time for a fixed element type. Indexing and shrinking have constant bookkeeping cost. An element load copies the value. No reference into a list can escape. A list itself cannot be copied, passed to another function, returned or sent to an agent. The declaring block releases storage on normal exit, return, break or continue. A runtime trap terminates the process.
 
 Use [resource reporting](cli.md#inspect-or-limit-storage) and `--max-list-bytes` to enforce a source-level ceiling. For small fixed scratch storage use a buffer or byte array. A program with no reachable lists emits no list allocator. See [playlist.rj](../examples/playlist.rj) for a list of records.
+
+## Scoped arenas
+
+```rj
+fn main() {
+    arena scratch[1024];
+    for i in 0..3 {
+        list samples: u64 capacity 128 in scratch;
+        push(samples, i);
+        print(samples[0]);
+    }
+}
+```
+
+An arena requests a positive literal number of bytes from the heap once when its declaration executes. Each list declared `in scratch` takes an aligned slice for its entire capacity immediately. Length starts at zero and `reserved` equals capacity. `try_reserve` succeeds up to that capacity without allocating. `try_push` returns false on a full list and `push` traps with R112. A failed allocation or insufficient space, including alignment padding, traps with R115 at the declaration. No fallback allocation occurs.
+
+A list releases its slice in reverse declaration order when its block exits, including `return`, `break` and `continue`. `clear` leaves the slice reserved. The region is freed at the end of its own block. The language permits no reads of uninitialized or released elements. Arena names can only select local list storage. Choose an ordinary list for sparse use and an arena for repeated bounded work. See the [batch example](../examples/arena.rj).
 
 ## Parallel processing
 
@@ -79,5 +96,6 @@ fn main() {
 
 - The worker argument is a u64 in 1 through 32 including the caller. Other values stop with R113. The implementation uses at most one worker per element. A single worker, empty data or one element starts no new threads.
 - Supply a local function taking and returning one u64. It may use local variables, unsigned and boolean operations, nonzero literal divisors, branches and for loops. Calls, input, output, allocations, while loops and signed operations are excluded. E338 flags a signature mismatch. E339 identifies a disallowed operation. The restrictions prevent worker access to agents or native code.
-- The implementation partitions contiguous ranges, starts POSIX or Windows threads, handles the remainder on the caller and joins. Thread creation failure leaves more work for the caller. Join failure terminates with R114. Each call creates fresh workers. OS stack reservations, scheduling and joining cost time and memory. A handler calling parallel_map blocks other agents until completion.
+- The implementation partitions contiguous ranges, starts POSIX or Windows threads, handles the remainder on the caller and joins. Thread creation failure leaves more work for the caller. Join failure terminates with R114. By default each call creates fresh workers. OS stack reservations, scheduling and joining cost time and memory. A handler calling parallel_map blocks other agents until completion.
+- With `--reuse-workers` the calling thread still participates and waits for completion. Up to 31 extra threads start on demand, wait on condition variables between maps and join at normal program exit. Later small calls retain the high-water thread count and OS stack reservations. Programs with no reachable map omit this support.
 - Choose one worker for small inputs. Measure several counts on representative data. More workers can increase CPU time and peak memory even when elapsed time decreases. The [benchmark](../bench/map.rj) has a million independent inputs.

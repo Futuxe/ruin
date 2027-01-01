@@ -16,7 +16,7 @@ def compare(old, new, tmp):
                   flags="-std=c11 -O2", samples_ms={}, median_ms={})
     for tag, compiler in (("old", old), ("new", new)):
         report[tag] = version([compiler, "--version"])
-        for name in ("start", "direct", "queued"):
+        for name in ("start", "start_agent", "direct", "queued"):
             cases[f"{tag}/{name}/check"] = [compiler, "check", f"bench/{name}.rj"]
         cases[f"{tag}/start/build"] = [compiler, "build", "bench/start.rj", "--force", "-o", tmp / tag]
     order = list(cases)

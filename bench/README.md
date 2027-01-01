@@ -1,5 +1,7 @@
 # Reproducing Ruin measurements
 
+Start with the [0.5 report](features.md) for SIMD, allocation, thread reuse, TCP overlap, renderer costs and incremental builds.
+
 See the [0.4 performance audit](optimization.md) for before-and-after builds, test counts, repeat samples and regression alerts. The [application results](scaling.md) cover parallel map, HTTP, SQLite, Rust and Blood.
 
 For 0.3, start with the [desktop and scan benchmarks](desktop.md). See [Ruin 0.2 performance](performance.md) for updated measurements, Rust and Blood controls and the paired release comparison. The tables below preserve the original 0.1 baseline.

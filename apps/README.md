@@ -16,6 +16,19 @@ python3 apps/build.py relay-light
 ./build/relay-light "$HOME/relay.db"
 ```
 
+### Accelerated SDL window
+
+On Debian or Ubuntu install `pkg-config libsdl2-dev libsdl2-ttf-dev libsqlite3-dev fonts-dejavu-core` and a graphics driver. On NixOS try `nix-shell -p gcc gnumake python3 pkg-config sqlite SDL2 SDL2_ttf fontconfig` and set `RUIN_FONT="$(fc-match -f '%{file}' sans)"` in the environment. Other systems can set `RUIN_FONT` to a readable TrueType font. Only the Linux SDL path has automated coverage. Packaging currently covers GTK and X11.
+
+```sh
+python3 apps/build.py relay-gpu
+./build/relay-gpu "$HOME/relay.db"
+```
+
+The [SDL adapter](native/sdl.c) requests an accelerated renderer and prints its driver to stderr. If initialization fails, check the font and graphics driver or build `relay-light`. SDL can report an accelerated API even when Mesa runs it on the CPU. The Linux workflow explicitly tests software OpenGL. Check the [display measurements](../bench/features.md) before choosing a backend.
+
+The window blocks for events while idle. It caches up to 32 row textures and ten interface labels. It clips single-line previews to 256 UTF-8 bytes and the available width. Editing shows the end of the field. Longer messages stay in SQLite. Input supports appending, code-point backspace, Tab to change focus and mouse-wheel scrolling. It has no clipboard, selection, full input method editor or accessibility bridge.
+
 ### GTK window
 
 Install `pkg-config libgtk-3-dev libsqlite3-dev` on Debian or Ubuntu. GTK provides native text editing, selection and clipboard support, and can use a Wayland display.
@@ -25,7 +38,7 @@ python3 apps/build.py relay
 ./build/relay "$HOME/relay.db"
 ```
 
-Both configurations use [the same event loop](relay/main.rj), [SQL](relay/storage.rj) and [window API](relay/window.rj). The [light window](native/x11.c) uses Xlib and Xft and blocks on X events. It has basic end-of-line editing and mouse-wheel scrolling, with limited input method support, no clipboard integration and no accessibility bridge. The [GTK window](native/window.c) waits for GTK events. The database code binds user input as parameters. Up to 80 messages appear newest first from the last 512 in a channel. Search ignores ASCII case. A channel can grow on disk beyond the visible history.
+All three configurations use [the same event loop](relay/main.rj), [SQL](relay/storage.rj) and [window API](relay/window.rj). The [light window](native/x11.c) uses Xlib and Xft and blocks on X events. It has basic end-of-line editing and mouse-wheel scrolling, with limited input method support, no clipboard integration and no accessibility bridge. The [GTK window](native/window.c) waits for GTK events. The database code binds user input as parameters. Up to 80 messages appear newest first from the last 512 in a channel. Search ignores ASCII case. A channel can grow on disk beyond the visible history.
 
 | Action | Control |
 | --- | --- |
@@ -35,7 +48,7 @@ Both configurations use [the same event loop](relay/main.rj), [SQL](relay/storag
 | Switch channel | Ctrl+1, Ctrl+2 or Ctrl+3, or click a channel |
 | Quit | Ctrl+Q or close the window |
 
-The composer draft and filter follow you between channels. Posting clears both. GTK bounds messages to 512 characters and searches to 128 characters. The light client limits the same fields to 2,048 and 512 UTF-8 bytes respectively. Writes are synchronous. If the database is locked, the application reports the failure and keeps the draft.
+The composer draft and filter follow you between channels. Posting clears both. GTK bounds messages to 512 characters and searches to 128 characters. The X11 and SDL clients limit the same fields to 2,048 and 512 UTF-8 bytes respectively. Writes are synchronous. If the database is locked, the application reports the failure and keeps the draft.
 
 ## Tempo
 
@@ -47,6 +60,29 @@ python3 apps/build.py player
 ```
 
 Space toggles play and pause. Left and Right change tracks. Drag the slider for volume. Escape closes the window. Manual navigation wraps. Reaching the end of the last track closes the player. A missing file leaves controls available to retry or change tracks. The test uses silent PCM and a synchronized fake output sink. It does not check physical audio output. There is no streaming service integration, catalog or DRM support.
+
+## Stream
+
+[Stream](stream/main.rj) is a small nonblocking TCP client using [POSIX sockets or Winsock](native/tcp.c). It accepts a numeric IPv4 or IPv6 address, a decimal port and one nonempty argument up to 16 KiB. It sends the argument as bytes without a terminator. It copies at most 1 MiB of response chunks to stdout until the peer closes. Ten successive 500 ms polls without progress end the exchange. A failure can leave partial output. Use a test server that closes after replying.
+
+```sh
+python3 apps/build.py stream
+python3 -m unittest discover -s tests -p test_tcp.py -v
+```
+
+This adapter needs no pkg-config packages. Windows adds `--link ws2_32`. To reuse it, put [tcp.rj](stream/tcp.rj) under your entry directory, import it and pass `--native apps/native/tcp.c`. This is plaintext TCP without DNS, authentication or encryption. Use [Batch](#batch) for HTTPS. The interface covers client sockets only. It does not provide asynchronous file operations, a server or a background event loop.
+
+| Call | Contract |
+| --- | --- |
+| `tcp_open()` | Initialize once on the event-loop thread. False if already open or unavailable |
+| `tcp_start(slot, address, port)` | Start a connection in a free slot 0–15. True means started. Wait for write readiness to confirm completion |
+| `tcp_wait(slot, writing, ms)` | Wait for that socket, up to 60000 ms. True for writing, false for reading. Return 1 when ready, 0 when there is no progress, −1 on failure. Zero ms polls immediately |
+| `tcp_write(slot, src, offset, n)` | Send a checked subrange. Advance the offset by the positive count and retry any remainder |
+| `tcp_read(slot, dst)` | Receive into a nonempty caller buffer. A positive count is valid data and −2 means EOF |
+| `tcp_close(slot)` | Cancel or release a connection. Safe to repeat |
+| `tcp_shutdown()` | Close every slot and release socket support |
+
+Use a single owner thread. For a GUI, poll with zero timeout at scheduled opportunities and handle each ready socket with bounded work. A positive timeout can block the caller. Reads and writes return 0 for no progress, including a pending connection, and −1 for errors. Close on error. Keep payloads in your own buffers and service partial operations. Each occupied slot holds one socket with OS-managed buffers. On POSIX a descriptor outside `FD_SETSIZE` fails at setup.
 
 ## Fetch
 
@@ -64,11 +100,12 @@ Successful 2xx responses are written to stdout as raw bytes. Redirects, embedded
 
 [build.py](build.py) invokes pkg-config for system include and library paths, then the local compiler with `--speed` and explicit [native flags](../docs/native.md). Add `--force` when replacing a previously built application. No download or package installation runs during the build.
 
-The [Linux workflow](../.github/workflows/apps.yml) installs the required packages on a disposable runner. For the UI tests install Xvfb, xauth and xdotool. Use a private virtual display because the tests send keyboard events.
+The [Linux workflow](../.github/workflows/apps.yml) installs the required packages on a disposable runner. For the UI tests install Xvfb, xauth, xdotool, libgl1-mesa-dri and the development packages for all three Relay configurations. Use a private virtual display because the tests send keyboard events.
 
 ```sh
 GDK_BACKEND=x11 xvfb-run -a python3 apps/test_relay.py
 xvfb-run -a python3 apps/test_relay.py --light
+SDL_VIDEODRIVER=x11 SDL_RENDER_DRIVER=opengl LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a python3 apps/test_relay.py --gpu
 GDK_BACKEND=x11 xvfb-run -a python3 apps/test_player.py
 ```
 
