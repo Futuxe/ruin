@@ -190,7 +190,7 @@ Value Lower::call(const Node &n) {
     if (d.main()) fail(t.at, "E322", "main cannot be called");
     if (d.agent()) fail(t.at, "E322", "use send(" + name + ", value) for an agent");
     arity(n, d.params.size());
-    if (!d.record) calls[current->name.text].push_back(t);
+    if (!d.record) usage[current->name.text].calls.push_back(t);
     string args;
     for (size_t i = 0; i < a.size(); ++i) {
         if (i) args += ", ";

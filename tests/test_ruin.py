@@ -435,6 +435,28 @@ class Ruin(unittest.TestCase):
         self.file = project / "app.rj"
         self.error('import "../example input.rj"; fn main(){}', "E212")
 
+    def test_sparse_resource_paths(self):
+        src = """extern fn noop();
+            fn empty(){}
+            fn big(){list xs:u64 capacity 100; bytes b[1];}
+            fn wide(){buffer a[64]; list z:bool capacity 2;}
+            fn unused(){buffer huge[4096];}
+            agent handle(n:u64) capacity 1 {list s:u64 capacity 5;bytes b[2];big();}
+            fn main(){list items:u64 capacity 2;bytes tmp[7];empty();noop();
+                big();wide();send(handle,0);assert(drain(1));}"""
+        result = json.loads(self.cli("check", self.put(src), "--resources").stdout)
+        self.assertEqual(result["buffer_bytes"], 7+512)
+        self.assertEqual(result["list_bytes"], 16+40+800)
+        self.error("fn never(){never();}fn main(){}", "E313")
+        for count in (64, 65):
+            # Dead chain, last function has no calls or storage.
+            chain = "".join(f"fn a{i}(){{a{i+1}();}}" for i in range(count-1))
+            source = chain + f"fn a{count-1}(){{}}fn main(){{}}"
+            if count == 64:
+                self.cli("check", self.put(source))
+            else:
+                self.error(source, "E314")
+
     def test_resource_budget(self):
         src = self.put("""fn leaf(){ buffer large[100]; }
             fn sibling(){ buffer small[10]; }

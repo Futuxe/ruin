@@ -47,7 +47,7 @@ Value Lower::parallel_map(const Node &n) {
         it->second->result != Type::number)
         fail(fn.tok.at, "E338", "expected a local fn kernel(x: u64) -> u64");
     if (validated.insert(name).second) validate_kernel(it->second->body);
-    calls[current->name.text].push_back(fn.tok);
+    usage[current->name.text].calls.push_back(fn.tok);
     if (emitting) kernels.insert(name);
     line("if (" + workers + " < 1 || " + workers + " > 32) " +
          trap(n.args[1].tok, "R113", "parallel_map workers must be in 1..32"));

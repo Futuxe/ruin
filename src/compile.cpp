@@ -332,7 +332,6 @@ void Lower::function(const Decl &d) {
         bind(p.name, {{p.type, "v_" + p.name.text}, false, count});
     }
     if (d.external) {
-        buffers[d.name.text] = 0;
         scopes.pop_back();
         return;
     }
@@ -340,8 +339,11 @@ void Lower::function(const Decl &d) {
     ++indent;
     statements(d.states, false);
     bool returns = statements(d.body);
-    buffers[d.name.text] = local_bytes;
-    lists[d.name.text] = list_bytes;
+    if (local_bytes || list_bytes) {
+        auto &use = usage[d.name.text];
+        use.buffers = local_bytes;
+        use.lists = list_bytes;
+    }
     if (!returns && d.result != Type::unit) fail(d.name.at, "E312", "missing return on some path");
     --indent;
     line("}\n");

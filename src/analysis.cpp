@@ -72,15 +72,24 @@ unsigned Lower::payload_width(const Decl &a) const {
 // during dispatch, but handler sends never call another handler synchronously.
 void Lower::check_graph(Compilation &result) {
     struct Path { int depth; uint64_t bytes, heap; };
+    const FunctionUse empty;
+    auto resources = [&](const string &name) -> const FunctionUse & {
+        auto it = usage.find(name);
+        return it == usage.end() ? empty : it->second;
+    };
     std::set<string> active;
     std::map<string, Path> paths;
     std::function<Path(const Token &)> visit = [&](const Token &t) -> Path {
         if (active.count(t.text)) fail(t.at, "E313", "recursive call cycle through '" + t.text + "'");
         if (active.size() >= 64) fail(t.at, "E314", "call chain exceeds 64 functions");
-        if (paths.count(t.text)) return paths.at(t.text);
+        auto &use = resources(t.text);
+        // A leaf still counts toward the chain depth checked above.
+        if (use.calls.empty()) return {1, use.buffers, use.lists};
+        auto cached = paths.find(t.text);
+        if (cached != paths.end()) return cached->second;
         active.insert(t.text);
         Path longest{1, 0, 0};
-        for (auto &callee : calls[t.text]) {
+        for (auto &callee : use.calls) {
             auto sub = visit(callee);
             longest.depth = std::max(longest.depth, 1 + sub.depth);
             longest.bytes = std::max(longest.bytes, sub.bytes);
@@ -88,21 +97,22 @@ void Lower::check_graph(Compilation &result) {
         }
         active.erase(t.text);
         if (longest.depth > 64) fail(t.at, "E314", "call chain exceeds 64 functions");
-        longest.bytes += buffers.at(t.text);
-        if (lists[t.text] > UINT64_MAX - longest.heap) fail(t.at, "E336", "list byte limit overflow");
-        longest.heap += lists[t.text];
+        longest.bytes += use.buffers;
+        if (use.lists > UINT64_MAX - longest.heap) fail(t.at, "E336", "list byte limit overflow");
+        longest.heap += use.lists;
         return paths[t.text] = longest;
     };
-    for (auto &it : names) if (!it.second->record) visit(it.second->name);
-    auto bytes = paths.at("main").bytes;
-    auto heap = paths.at("main").heap;
+    // Visit dead call chains too, so recursion and depth errors remain visible.
+    for (auto &entry : usage) visit(names.at(entry.first)->name);
+    auto main = visit(names.at("main")->name);
+    const auto &local = resources("main");
+    result.buffer_bytes = main.bytes;
+    result.list_bytes = main.heap;
     for (auto *a : agents) {
-        bytes = std::max(bytes, buffers.at("main") + paths.at(a->name.text).bytes);
-        auto extra = paths.at(a->name.text).heap;
-        if (extra > UINT64_MAX - lists["main"]) fail(a->name.at, "E336", "list byte limit overflow");
-        heap = std::max(heap, lists["main"] + extra);
+        auto handler = visit(a->name);
+        result.buffer_bytes = std::max(result.buffer_bytes, local.buffers + handler.bytes);
+        if (handler.heap > UINT64_MAX - local.lists) fail(a->name.at, "E336", "list byte limit overflow");
+        result.list_bytes = std::max(result.list_bytes, local.lists + handler.heap);
     }
-    result.buffer_bytes = bytes;
-    result.list_bytes = heap;
 }
 }

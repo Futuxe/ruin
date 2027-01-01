@@ -30,14 +30,18 @@ string runtime(const vector<string> &files, bool machine, const std::set<string>
 class Lower {
     std::map<string, const Decl *> names;
     vector<const Decl *> agents;
-    std::map<string, vector<Token>> calls;
+    // Leaf functions without declared storage need no call-graph entry.
+    struct FunctionUse {
+        vector<Token> calls;
+        uint64_t buffers = 0, lists = 0;
+    };
+    std::map<string, FunctionUse> usage;
     vector<std::map<string, Binding>> scopes;
     std::set<string> uses, live, reads_payload;
     std::map<string, uint64_t> max_payload;
     bool forwards = false;
     uint64_t unsigned_bound(const Node &value);
     unsigned payload_width(const Decl &agent) const;
-    std::map<string, uint64_t> buffers, lists;
     vector<string> owned;
     vector<size_t> loop_bases;
     void release(size_t base);
