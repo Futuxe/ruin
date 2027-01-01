@@ -151,6 +151,20 @@ class Ruin(unittest.TestCase):
         self.cli("build", self.file, "--speed", "--size", status=2)
         self.cli("build", self.file, "--speed", "--emit-c", status=2)
 
+    def test_effectful_loop_header(self):
+        src = """fn show(n:u64)->bool{write(n);return n<3;}
+        fn main(){
+            var n=0;
+            while show(n) && 9/(4-n)>0 {
+                n=n+1;
+                if n==2{continue;}
+                write(".");
+            }
+        }"""
+        self.assertEqual(self.output(src), "0.12.3")
+        generated = self.cli("build", "--emit-c", self.put("fn main(){var x=3;while x>0{x=x-1;}}"))
+        self.assertIn(b"while (", generated.stdout)
+
     def test_speed_loop_tails(self):
         src = ROOT / "bench" / "compare" / "direct.rj"
         dest = self.cwd / ("speed" + EXT)

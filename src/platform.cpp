@@ -25,7 +25,6 @@ vector<string> backend_args(bool size, bool speed) {
     const char *fallback = "cc";
 #endif
     vector<string> args{cc && *cc ? cc : fallback, "-std=c11", size ? "-Os" : speed ? "-O3" : "-O2"};
-    if (speed) args.push_back("-DRJ_SPEED=1");
     if (size) {
 #if defined(__APPLE__)
         args.push_back("-Wl,-x");

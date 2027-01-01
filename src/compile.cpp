@@ -135,7 +135,7 @@ Value Lower::expr(const Node &n) {
             uses.insert("strings");
             return temp(Type::boolean, "strcmp(" + left.code + ", " + right + ") " + op + " 0");
         }
-        return temp(Type::boolean, left.code + " " + op + " " + right);
+        return {Type::boolean, "(" + left.code + " " + op + " " + right + ")"};
     }
     auto value = expr(lhs);
     if (value.type != Type::number && value.type != Type::integer)
@@ -153,39 +153,10 @@ Value Lower::expr(const Node &n) {
                  trap(n.tok, "R110", "signed integer overflow"));
     }
     bool cmp = op == "<" || op == ">" || op == "<=" || op == ">=";
-    return temp(cmp ? Type::boolean : value.type, left + " " + op + " " + right);
-}
-
-// Keep hints local to small, straight-line scalar loops. Let the optimizer
-// handle calls, nested loops, short circuiting and potentially large bodies.
-static bool compact(const vector<Node> &nodes, unsigned &remaining) {
-    for (auto &n : nodes) {
-        if (!remaining) return false;
-        --remaining;
-        switch (n.op) {
-        case Op::value:
-        case Op::bind:
-        case Op::assign:
-        case Op::unary:
-            break;
-        case Op::binary:
-            if (n.tok.text == "&&" || n.tok.text == "||" ||
-                n.tok.text == "%" || n.tok.text == "/") return false;
-            break;
-        default: return false;
-        }
-        if (!compact(n.args, remaining)) return false;
-    }
-    return true;
-}
-
-static string loop_hint(const Node &loop) {
-    unsigned remaining = 20;
-    if (loop.blocks->body.empty() || !compact(loop.args, remaining) ||
-        !compact(loop.blocks->body, remaining)) return {};
-    return R"C(#if defined(RJ_SPEED) && defined(__clang__)
-#pragma clang loop unroll_count(8)
-#endif)C";
+    // Inline pure operators. Effectful operands have already been evaluated in
+    // order. Keep division materialized immediately after its runtime guards.
+    if (op == "/" || op == "%") return temp(value.type, left + " " + op + " " + right);
+    return {cmp ? Type::boolean : value.type, "(" + left + " " + op + " " + right + ")"};
 }
 
 bool Lower::statements(const vector<Node> &block, bool scoped) {
@@ -279,7 +250,6 @@ bool Lower::statements(const vector<Node> &block, bool scoped) {
             string id = "v_" + t.text;
             scopes.emplace_back();
             bind(t, {{start.type, id}, false});
-            if (emitting) line(loop_hint(n));
             line("for (" + ctype(start.type) + " " + id + " = " + first.code + "; " +
                  id + " < " + end.code + "; ++" + id + ") {");
             ++indent;
@@ -292,11 +262,18 @@ bool Lower::statements(const vector<Node> &block, bool scoped) {
             break;
         }
         case Op::loop: {
-            if (emitting) line(loop_hint(n));
-            line("for (;;) {");
+            // Keep simple conditions in the loop header. When the test needs
+            // statements (calls, checks, short circuiting), run them on every
+            // iteration, including after continue.
+            size_t mark = code.size();
             ++indent;
             auto test = expect(n.args[0], Type::boolean);
-            line("if (!" + test + ") break;");
+            --indent;
+            bool simple = code.size() == mark;
+            if (simple) line("while (" + test + ") {");
+            else code.insert(mark, string(indent * 4, ' ') + "for (;;) {\n");
+            ++indent;
+            if (!simple) line("if (!" + test + ") break;");
             ++loops;
             statements(n.blocks->body);
             --loops;

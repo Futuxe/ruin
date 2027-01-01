@@ -26,15 +26,15 @@ jobs:
           sh bench/compare/install-blood.sh "$RUNNER_TEMP/toolchain"
           echo "$RUNNER_TEMP/toolchain" >> "$GITHUB_PATH"
           echo "RUSTC=$(rustup which rustc)" >> "$GITHUB_ENV"
-      - name: Verify outputs and measure 21 interleaved runs
-        run: python3 bench/compare/run.py
       - uses: actions/checkout@v6
         with:
           ref: 1abe89e7ddaef656a5a8ee5266d3f39409e8c241
           path: build/prior
           persist-credentials: false
+      - run: make -j2 -C build/prior
+      - name: Verify outputs and measure 21 interleaved runs
+        run: RUIN_OLD="$PWD/build/prior/ruin" python3 bench/compare/run.py
       - name: Compare compiler memory, build times and byte throughput with Ruin 0.1
         run: |
-          make -j2 -C build/prior
           python3 bench/changes.py --old build/prior/ruin --out build/comparison.json
           python3 -c 'import json; print("CHANGES", json.dumps(json.load(open("build/comparison.json"))))'

@@ -37,16 +37,18 @@ def benchmark(tmp):
     os.environ["CC"] = CC
     package = tmp / "fold"
     shutil.copytree(HERE / "fold", package)
-    # Same emitted C and same -O3, without Ruin's optional speed hints.
-    raw = tmp / "unhinted.c"
-    invoke([str(ROOT / "ruin"), "build", "bench/compare/direct.rj", "--emit-c", "-o", str(raw)])
+    # Run 0.1's emitted C under the same compiler flags as the current speed profile.
+    raw = tmp / "ruin01.c"
     compilers = {
         "ruin": [str(ROOT / "ruin"), "build", "bench/compare/direct.rj", "--speed"],
-        "unhinted": [CC, "-std=c11", "-O3", str(raw)],
         "c": [CC, "-std=c11", "-O3", "bench/compare/direct.c"],
         "rust": [RUSTC, "-C", "opt-level=3", "bench/compare/direct.rs"],
         "blood": ["blood", "build", "--release"],
     }
+    old = os.environ.get("RUIN_OLD")
+    if old:
+        invoke([old, "build", "bench/compare/direct.rj", "--emit-c", "-o", str(raw)])
+        compilers["ruin01"] = [CC, "-std=c11", "-O3", str(raw)]
     info = {"cpu": cpu(), "platform": platform.platform(), "count": COUNT, "runs": REPEATS,
             "BLOOD_CPU": os.environ["BLOOD_CPU"], "cc": CC}
     expected = oracle(COUNT)
@@ -59,6 +61,9 @@ def benchmark(tmp):
         version = invoke([args[0], "--version"])[1].splitlines()[0]
         build, _ = invoke([*args, "-o", dest], package if name == "blood" else ROOT)
         # Compare equally stripped files. Never include a build or strip in runtime samples.
+        if name in ("ruin", "ruin01", "c") and shutil.which("objdump"):
+            # Expose code shape so performance differences can be investigated.
+            print(name, invoke(["objdump", "-d", "--disassemble=main", dest])[1], flush=True)
         invoke(["strip", dest])
         for count in (0, 1, 257, 65537):
             invoke([dest, str(count)], expected=oracle(count))
