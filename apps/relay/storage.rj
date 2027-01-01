@@ -1,0 +1,41 @@
+extern fn db_open(path: str) -> bool;
+extern fn db_close();
+extern fn prepare(sql: str) -> bool;
+extern fn bind_int(slot: u64, value: u64) -> bool;
+extern fn bind_text(slot: u64, value: bytes, count: u64) -> bool;
+extern fn advance() -> i64;
+extern fn column(index: u64, dst: bytes) -> i64;
+extern fn finish();
+
+fn execute(sql: str) -> bool {
+    if !prepare(sql) {
+        return false;
+    }
+    let ok = advance() == 0i64;
+    finish();
+    return ok;
+}
+
+fn initialize(path: str) -> bool {
+    return db_open(path) && execute("CREATE TABLE IF NOT EXISTS relay(id INTEGER PRIMARY KEY, room INTEGER NOT NULL, body TEXT NOT NULL)") && execute("CREATE INDEX IF NOT EXISTS relay_history ON relay(room, id)");
+}
+
+fn save(room: u64, data: bytes, n: u64) -> bool {
+    if !prepare("INSERT INTO relay(room,body) VALUES(?,?)") {
+        return false;
+    }
+    let ok = bind_int(1, room) && bind_text(2, data, n) && advance() == 0i64;
+    finish();
+    return ok;
+}
+
+fn recent(room: u64, query: bytes, n: u64) -> bool {
+    if !prepare("SELECT body FROM (SELECT id,body FROM relay WHERE room=? ORDER BY id DESC LIMIT 512) WHERE instr(lower(body),lower(?))>0 ORDER BY id DESC LIMIT 80") {
+        return false;
+    }
+    if bind_int(1, room) && bind_text(2, query, n) {
+        return true;
+    }
+    finish();
+    return false;
+}

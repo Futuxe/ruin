@@ -1,0 +1,9 @@
+extern fn open_window(title: str) -> bool;
+extern fn add_channel(name: str, id: u64);
+extern fn heading(title: str, count: u64);
+extern fn wait_event() -> u64;
+extern fn input(search: bool, out: bytes) -> u64;
+extern fn reset_entry();
+extern fn clear_rows();
+extern fn add_row(data: bytes, count: u64) -> bool;
+extern fn status(text: str);

@@ -1,0 +1,111 @@
+import "storage.rj";
+import "window.rj";
+
+fn channel(room: u64) -> str {
+    if room == 1 {
+        return "Ideas";
+    }
+    if room == 2 {
+        return "Music";
+    }
+    return "General";
+}
+
+fn has_text(data: bytes, n: u64) -> bool {
+    for i in 0..n {
+        if data[i] > 32 {
+            return true;
+        }
+    }
+    return false;
+}
+
+fn refresh(room: u64) -> bool {
+    bytes filter[512];
+    let n = input(true, filter);
+    if !recent(room, filter, n) {
+        return false;
+    }
+    clear_rows();
+    bytes row[2048];
+    var count = 0;
+    var state_code = advance();
+    while state_code == 1i64 {
+        let size = column(0, row);
+        if size < 0i64 || !add_row(row, to_u64(size)) {
+            finish();
+            return false;
+        }
+        count = count + 1;
+        state_code = advance();
+    }
+    finish();
+    heading(channel(room), count);
+    if count == 0 {
+        if n == 0 {
+            status("Start this channel by posting a message.");
+        } else {
+            status("No matches in the last 512 messages.");
+        }
+    } else {
+        status("Newest first    /    Ctrl+F searches    /    Ctrl+1–3 switches channels");
+    }
+    return state_code == 0i64;
+}
+
+fn post(room: u64) -> bool {
+    bytes text[2048];
+    let n = input(false, text);
+    if !has_text(text, n) {
+        status("Write a message before posting.");
+        return false;
+    }
+    if !save(room, text, n) {
+        status("Could not save. Your draft is still here.");
+        return false;
+    }
+    reset_entry();
+    return true;
+}
+
+fn main() {
+    var path = "relay.db";
+    if argc() > 0 {
+        path = arg(0);
+    }
+    if !initialize(path) {
+        db_close();
+        print("Cannot open the Relay database. Choose a writable .db path.");
+        assert(false);
+    }
+    if !open_window("Relay") {
+        db_close();
+        print("No graphical display available.");
+        assert(false);
+    }
+    for i in 0..3 {
+        add_channel(channel(i), i);
+    }
+    var room = 0;
+    if !refresh(room) {
+        status("Could not read the channel.");
+    }
+    while true {
+        let event = wait_event();
+        if event == 0 {
+            break;
+        }
+        if event == 1 {
+            if !post(room) {
+                continue;
+            }
+        }
+        if event >= 3 && event <= 5 {
+            room = event - 3;
+        }
+        if !refresh(room) {
+            status("Could not read the channel.");
+        }
+    }
+    db_close();
+}

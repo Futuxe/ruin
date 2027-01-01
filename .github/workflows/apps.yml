@@ -1,0 +1,36 @@
+name: Native apps
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'apps/**'
+      - 'src/**'
+      - '.github/workflows/apps.yml'
+  pull_request:
+    paths:
+      - 'apps/**'
+      - 'src/**'
+      - '.github/workflows/apps.yml'
+permissions:
+  contents: read
+jobs:
+  desktop:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      CC: gcc
+      CXX: g++
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libgtk-3-dev libsqlite3-dev xvfb xauth xdotool
+      - run: make -j2
+      - name: Build and test Relay
+        run: |
+          gcc --version
+          python3 apps/build.py relay
+          GDK_BACKEND=x11 xvfb-run -a python3 apps/test_relay.py
