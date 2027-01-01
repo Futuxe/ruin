@@ -98,15 +98,15 @@ Value Lower::agent_call(const Node &n) {
     bool send = name == "send" || name == "try_send";
     if (!current->main() && !(send && current->agent()))
         fail(t.at, "E323", name + " is restricted to main" + (send ? " or an agent" : ""));
-    if (agents.empty()) fail(t.at, "E324", "declare an agent before using messaging");
+    if (!has_agents) fail(t.at, "E324", "declare an agent before using messaging");
     if (name == "step") {
         arity(n, 0);
-        return temp(Type::boolean, "rj_step()");
+        return temp(Type::boolean, agents.empty() ? "false" : "rj_step()");
     }
     if (name == "drain") {
         arity(n, 1);
         auto limit = expect(n.args[0], Type::number);
-        return temp(Type::boolean, "rj_drain(" + limit + ")");
+        return temp(Type::boolean, agents.empty() ? "true" : "rj_drain(" + limit + ")");
     }
     arity(n, send ? 2 : 1);
     auto &target = n.args[0];

@@ -1,6 +1,4 @@
 #include "lower.hpp"
-#include <algorithm>
-#include <functional>
 
 namespace rj {
 string ctype(Type t) {
@@ -22,16 +20,19 @@ string signature(const Decl &d) {
     return s + ")";
 }
 
-void Lower::line(const string &text) { code += string(4 * indent, ' ') + text + "\n"; }
+void Lower::line(const string &text) { if (emitting) code += string(4 * indent, ' ') + text + "\n"; }
 string Lower::site(const Token &t) {
+    if (!emitting) return {};
     uses.insert("error");
     return "RJ_FILE_" + to_string(t.at.file) + ", " + to_string(t.at.line) + ", " + to_string(t.at.column);
 }
 string Lower::trap(const Token &t, string id, string message) {
+    if (!emitting) return {};
     return "rj_error(" + site(t) + ", " + cstr(id) + ", " + cstr(message) + ");";
 }
 
 Value Lower::temp(Type type, const string &rhs) {
+    if (!emitting) return {type, {}};
     if (type == Type::unit) {
         line(rhs + ";");
         return {type, ""};
@@ -55,7 +56,7 @@ Binding Lower::lookup(const Token &name) {
 }
 
 Value Lower::literal(const Token &t) {
-    if (t.kind == Kind::literal) return {Type::str, cstr(unquote(t))};
+    if (t.kind == Kind::literal) return {Type::str, emitting ? cstr(unquote(t)) : string{}};
     if (t.kind == Kind::number) return {Type::number, "UINT64_C(" + to_string(number(t)) + ")"};
     if (t.text == "true" || t.text == "false") return {Type::boolean, t.text};
     fail(t.at, "E303", "state initializer must be a scalar literal");
@@ -146,8 +147,8 @@ bool Lower::statements(const vector<Node> &block, bool scoped) {
         }
         case Op::buffer: {
             auto count = number(n.args[0].tok);
-            if (count > 4096 - slots) fail(t.at, "E308", "exceeds 4096 buffer elements per function");
-            slots += count;
+            if (count > (32768 - local_bytes) / 8) fail(t.at, "E308", "exceeds 4096 buffer elements per function");
+            local_bytes += count * 8;
             string id = "v_" + t.text;
             bind(t, {{Type::buffer, id}, true, count});
             line("uint64_t " + id + "[" + to_string(count) + "] = {0};");
@@ -216,61 +217,66 @@ bool Lower::statements(const vector<Node> &block, bool scoped) {
 
 void Lower::function(const Decl &d) {
     current = &d;
-    slots = 0;
+    local_bytes = 0;
+    serial = 0;
     scopes.emplace_back();
-    line(signature(d) + " {");
+    if (emitting) line(signature(d) + " {");
     ++indent;
     for (const auto &p : d.params) bind(p.name, {{p.type, "v_" + p.name.text}, false});
     statements(d.states, false);
     bool returns = statements(d.body);
+    buffers[d.name.text] = local_bytes;
     if (!returns && d.result != Type::unit) fail(d.name.at, "E312", "missing return on some path");
     --indent;
     line("}\n");
     scopes.pop_back();
 }
 
-void Lower::check_graph() {
-    std::set<string> active;
-    std::map<string, int> depths;
-    std::function<int(const Token &)> visit = [&](const Token &t) {
-        if (active.count(t.text)) fail(t.at, "E313", "recursive call cycle through '" + t.text + "'");
-        if (active.size() >= 64) fail(t.at, "E314", "call chain exceeds 64 functions");
-        if (depths.count(t.text)) return depths.at(t.text);
-        int depth = 1;
-        active.insert(t.text);
-        for (auto &callee : calls[t.text]) depth = std::max(depth, 1 + visit(callee));
-        active.erase(t.text);
-        if (depth > 64) fail(t.at, "E314", "call chain exceeds 64 functions");
-        return depths[t.text] = depth;
-    };
-    for (auto &it : names) visit(it.second->name);
-}
-
-string Lower::generate(const vector<Decl> &program, const vector<string> &files, bool machine) {
+Compilation Lower::generate(const vector<Decl> &program, const vector<string> &files, bool machine, bool check) {
     static const std::set<string> builtins = {
         "print", "write", "assert", "argc", "arg", "parse_u64", "len", "read_byte", "write_byte",
         "send", "try_send", "pending", "discard", "step", "drain"
     };
     string prototypes;
-    uint64_t capacity = 0;
+    Compilation result;
     for (auto &d : program) {
         auto &t = d.name;
         if (builtins.count(t.text) || !names.emplace(t.text, &d).second)
             fail(t.at, "E315", "function or agent name already used: " + t.text);
-        if (d.agent()) {
-            if (d.capacity > 1048576 - capacity)
-                fail(t.at, "E316", "exceeds 1048576 total message slots");
-            capacity += d.capacity;
-            agents.push_back(&d);
-        }
-        prototypes += signature(d) + ";\n";
+        if (d.capacity > 1048576) fail(t.at, "E316", "exceeds 1048576 message slots per agent");
+        has_agents |= d.agent();
     }
     if (!names.count("main")) fail({}, "E317", "add an entry point: fn main() {}");
     auto &main = *names.at("main");
     if (main.agent() || main.params.size() || main.result != Type::unit)
         fail(main.name.at, "E317", "entry point must be fn main() without a result");
-    for (auto &d : program) function(d);
-    check_graph();
+    mark_reachable();
+    for (auto &d : program) {
+        if (!live.count(d.name.text)) continue;
+        if (d.agent()) {
+            if (d.capacity > 1048576 - result.message_slots)
+                fail(d.name.at, "E316", "exceeds 1048576 reachable message slots");
+            agents.push_back(&d);
+            result.message_slots += d.capacity;
+        }
+        if (!check) prototypes += signature(d) + ";\n";
+    }
+    for (auto &d : program) {
+        emitting = !check && live.count(d.name.text);
+        if (emitting) function(d);
+        else {
+            // Validate dead declarations without pulling in their runtime dependencies.
+            std::set<string> saved;
+            saved.swap(uses);
+            function(d);
+            saved.swap(uses);
+        }
+    }
+    result.buffer_bytes = check_graph();
+    result.reachable = live.size();
+    result.agents = agents.size();
+    if (check) return result;
+    emitting = true;
     line(uses.count("args") ? "int main(int argc, char **argv) {" : "int main(void) {");
     ++indent;
     if (uses.count("args")) line("rj_argc = argc; rj_argv = argv;");
@@ -283,11 +289,13 @@ string Lower::generate(const vector<Decl> &program, const vector<string> &files,
     line("return 0;");
     --indent;
     line("}");
-    return runtime(files, machine, uses) + prototypes + "\n" +
-           scheduler(agents, uses.count("discard")) + code;
+    result.code = runtime(files, machine, uses) + prototypes + "\n";
+    result.code += scheduler(agents, uses.count("discard"));
+    result.code += code;
+    return result;
 }
 
-string compile(const vector<Decl> &program, const vector<string> &files, bool machine) {
-    return Lower().generate(program, files, machine);
+Compilation compile(const vector<Decl> &program, const vector<string> &files, bool machine, bool check) {
+    return Lower().generate(program, files, machine, check);
 }
 }

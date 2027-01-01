@@ -115,6 +115,41 @@ class Ruin(unittest.TestCase):
         self.file = project / "app.rj"
         self.error('import "../example input.rj"; fn main(){}', "E212")
 
+    def test_resource_budget(self):
+        src = self.put("""fn leaf(){ buffer large[100]; }
+            fn sibling(){ buffer small[10]; }
+            agent a(n:u64) capacity 3 {buffer local[50];leaf();}
+            fn main(){buffer tmp[5];sibling();send(a,1);assert(step());}""")
+        report = json.loads(self.cli("check", src, "--resources", "--json").stdout)
+        self.assertEqual(report, dict(files=1, declarations=4, reachable=4, agents=1,
+                                      message_slots=3, buffer_bytes=155 * 8))
+        for command in ["check", "build", "run"]:
+            p = self.cli(command, src, "--json", "--max-buffer-bytes", "1239", status=1,
+                         cc="compiler-must-not-run")
+            self.assertEqual(json.loads(p.stderr)["code"], "E330")
+        self.cli("check", src, "--max-buffer-bytes", "1240")
+        self.cli("check", src, "--max-buffer-bytes", "-1", status=2)
+
+    def test_dead_declarations(self):
+        src = self.put("""fn unused(){buffer scratch[4096];print(read_byte());}
+            agent dormant(v:str) capacity 900000 {print(v);}
+            fn main(){assert(!step());assert(drain(10));}""")
+        report = json.loads(self.cli("check", src, "--resources").stdout)
+        self.assertEqual(report["buffer_bytes"], 0)
+        self.assertEqual(report["reachable"], 1)
+        self.assertEqual(report["message_slots"], 0)
+        code = self.cli("build", "--emit-c", src).stdout
+        for marker in (b"unused", b"dormant", b"rj_step", b"rj_read", b"fflush"):
+            self.assertNotIn(marker, code)
+        self.cli("run", src)
+        self.error("fn unused(){print(bad);} fn main(){}", "E302")
+
+    def test_speed_profile(self):
+        self.put("fn main(){print(21*2);}")
+        self.assertEqual(self.cli("run", self.file, "--speed").stdout.strip(), b"42")
+        self.cli("build", self.file, "--speed", "--size", status=2)
+        self.cli("build", self.file, "--speed", "--emit-c", status=2)
+
     def test_binary_stdio(self):
         payload = bytes(range(256)) * 30
         p = self.cli("run", EXAMPLES / "copy.rj", data=payload)

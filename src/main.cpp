@@ -1,16 +1,17 @@
 #include "syntax.hpp"
-#include <cstdlib>
+#include <charconv>
 #include <fstream>
 #include <iostream>
 #include <random>
 
 namespace rj {
 static constexpr const char *usage = R"(Ruin 0.2.0
-  ruin check FILE.rj [--json]
+  ruin check FILE.rj [--resources] [--json]
   ruin build FILE.rj [-o PATH] [--size | --speed] [--force] [--emit-c] [--json]
   ruin run FILE.rj [--size | --speed] [--json] [-- ARGS...]
   ruin fmt FILE.rj [--check | --write] [--json]
   ruin --help | --version
+check, build and run accept --max-buffer-bytes N.
 Diagnostics go to stderr. CC selects one C11 compiler executable.
 )";
 
@@ -40,7 +41,8 @@ struct Options {
     string cmd, file, output;
     vector<string> args, files;
     bool machine = false, size = false, speed = false, emit = false, force = false;
-    bool check = false, replace = false;
+    bool check = false, replace = false, resources = false;
+    uint64_t budget = UINT64_MAX;
 };
 
 [[noreturn]] static void invalid(string message) {
@@ -60,7 +62,16 @@ static void parse_args(Options &o, int argc, char **argv) {
             o.args.assign(argv + i + 1, argv + argc);
             break;
         }
-        if (s == "--size" && (o.cmd == "build" || o.cmd == "run")) o.size = true;
+        if (s == "--resources" && o.cmd == "check") o.resources = true;
+        else if (s == "--max-buffer-bytes" && o.cmd != "fmt") {
+            if (++i == argc) invalid("expected a byte count after --max-buffer-bytes");
+            string value = argv[i];
+            auto end = value.data() + value.size();
+            auto parsed = std::from_chars(value.data(), end, o.budget);
+            if (parsed.ec != std::errc{} || parsed.ptr != end)
+                invalid("expected an unsigned byte count");
+        }
+        else if (s == "--size" && (o.cmd == "build" || o.cmd == "run")) o.size = true;
         else if (s == "--speed" && (o.cmd == "build" || o.cmd == "run")) o.speed = true;
         else if (s == "--check" && o.cmd == "fmt") o.check = true;
         else if (s == "--write" && o.cmd == "fmt") o.replace = true;
@@ -105,8 +116,18 @@ static int driver(Options &o) {
         return 0;
     }
     auto program = load_program(o.file, o.files);
-    string code = compile(program, o.files, o.machine);
+    auto result = compile(program, o.files, o.machine, o.cmd == "check");
+    if (result.buffer_bytes > o.budget)
+        fail({}, "E330", "declared buffer bound " + to_string(result.buffer_bytes) +
+             " bytes exceeds limit " + to_string(o.budget));
+    if (o.resources) {
+        std::cout << "{\"files\":" << o.files.size() << ",\"declarations\":" << program.size()
+                  << ",\"reachable\":" << result.reachable << ",\"agents\":" << result.agents
+                  << ",\"message_slots\":" << result.message_slots
+                  << ",\"buffer_bytes\":" << result.buffer_bytes << "}\n";
+    }
     if (o.cmd == "check") return 0;
+    const auto &code = result.code;
     if (o.emit && o.output.empty()) { std::cout << code; return 0; }
 
     bool run = o.cmd == "run";

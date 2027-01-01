@@ -19,11 +19,13 @@ class Lower {
     vector<const Decl *> agents;
     std::map<string, vector<Token>> calls;
     vector<std::map<string, Binding>> scopes;
-    std::set<string> uses;
+    std::set<string> uses, live;
+    std::map<string, uint64_t> buffers;
+    bool emitting = true, has_agents = false;
     const Decl *current = nullptr;
     string code;
     int indent = 0, serial = 0;
-    uint64_t slots = 0;
+    uint64_t local_bytes = 0;
 
     void line(const string &text);
     string site(const Token &t);
@@ -39,8 +41,9 @@ class Lower {
     Value agent_call(const Node &n);
     bool statements(const vector<Node> &block, bool scoped = true);
     void function(const Decl &d);
-    void check_graph();
+    uint64_t check_graph();
+    void mark_reachable();
 public:
-    string generate(const vector<Decl> &program, const vector<string> &files, bool machine);
+    Compilation generate(const vector<Decl> &program, const vector<string> &files, bool machine, bool check);
 };
 }
