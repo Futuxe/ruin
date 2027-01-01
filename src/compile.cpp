@@ -252,6 +252,7 @@ bool Lower::statements(const vector<Node> &block, bool scoped) {
             string id = "v_" + t.text;
             scopes.emplace_back();
             bind(t, {{start.type, id}, false});
+            size_t mark = code.size();
             line("for (" + ctype(start.type) + " " + id + " = " + first.code + "; " +
                  id + " < " + end.code + "; ++" + id + ") {");
             ++indent;
@@ -260,6 +261,7 @@ bool Lower::statements(const vector<Node> &block, bool scoped) {
             --loops;
             --indent;
             line("}");
+            accelerate(n, mark, first.code, end.code);
             scopes.pop_back();
             break;
         }
@@ -281,6 +283,7 @@ bool Lower::statements(const vector<Node> &block, bool scoped) {
             --loops;
             --indent;
             line("}");
+            accelerate(n, mark);
             break;
         }
         default: throw std::logic_error("unexpected statement");
@@ -376,7 +379,7 @@ Compilation Lower::generate(const vector<Decl> &program, const vector<string> &f
     return result;
 }
 
-Compilation compile(const vector<Decl> &program, const vector<string> &files, bool machine, bool check) {
-    return Lower().generate(program, files, machine, check);
+Compilation compile(const vector<Decl> &program, const vector<string> &files, bool machine, bool check, bool speed) {
+    return Lower(speed).generate(program, files, machine, check);
 }
 }

@@ -42,6 +42,6 @@ struct Compilation {
     uint64_t buffer_bytes = 0, message_slots = 0, payload_bytes = 0;
     size_t reachable = 0, agents = 0;
 };
-Compilation compile(const vector<Decl> &program, const vector<string> &files, bool machine, bool check);
+Compilation compile(const vector<Decl> &program, const vector<string> &files, bool machine, bool check, bool speed);
 string format(const vector<Token> &tokens);
 }

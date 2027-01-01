@@ -149,7 +149,7 @@ class Ruin(unittest.TestCase):
         self.put("fn main(){print(21*2);}")
         self.assertEqual(self.cli("run", self.file, "--speed").stdout.strip(), b"42")
         self.cli("build", self.file, "--speed", "--size", status=2)
-        self.cli("build", self.file, "--speed", "--emit-c", status=2)
+        self.cli("build", self.file, "--size", "--emit-c", status=2)
 
     def test_effectful_loop_header(self):
         src = """fn show(n:u64)->bool{write(n);return n<3;}
@@ -164,6 +164,65 @@ class Ruin(unittest.TestCase):
         self.assertEqual(self.output(src), "0.12.3")
         generated = self.cli("build", "--emit-c", self.put("fn main(){var x=3;while x>0{x=x-1;}}"))
         self.assertIn(b"while (", generated.stdout)
+
+    def test_fast_decimal(self):
+        rng = random.Random(4091)
+        nums = [0, 9, 10, 99, 100, 1000, -1, -100, -(2**63), 2**64-1, 2**63-1]
+        nums.extend(rng.randrange(-(2**63), 2**64) for _ in range(120))
+        src = "fn main(){" + "".join(f'write({n});write(" ");print({n});' for n in nums) + "}"
+        actual = self.cli("run", self.put(src), "--speed").stdout.decode().splitlines()
+        self.assertEqual(actual, [f"{n} {n}" for n in nums])
+
+    def test_affine_oracle(self):
+        rng = random.Random(712)
+        mask = (1 << 64) - 1
+        src, expected = [], []
+        for j in range(48):
+            a, b, c, x = [rng.getrandbits(64) for _ in range(4)]
+            lower, upper = rng.randrange(120), rng.randrange(900)
+            src.append(f"var x{j}={x};")
+            equation = f"x{j}=({a}*x{j}+i{j}*{b})-{c};"
+            if j % 3 == 0:
+                src.append(f"for i{j} in {lower}..{upper}{{{equation}}}")
+                steps = range(lower, upper)
+            else:
+                src.append(f"var i{j}={upper};while i{j}!=0{{")
+                dec = f"i{j}=i{j}-1;"
+                src.append((dec+equation if j % 3 == 1 else equation+dec) + "}")
+                src.append(f"assert(i{j}==0);")
+                steps = reversed(range(upper)) if j % 3 == 1 else range(upper, 0, -1)
+            for i in steps:
+                x = (a*x + b*i - c) & mask
+            src.append(f"print(x{j});")
+            expected.append(str(x))
+        self.put("fn main(){" + "".join(src) + "}")
+        emitted = self.cli("build", self.file, "--speed", "--emit-c").stdout
+        self.assertEqual(emitted.count(b"= rj_advance("), 48)
+        for opts in ([], ["--speed"]):
+            self.assertEqual(self.cli("run", self.file, *opts).stdout.decode().splitlines(), expected)
+
+    def test_fast_range_extremes(self):
+        src = """fn bound(a:u64)->u64{write("!");return a;}
+            fn main(){
+                var x=7;
+                for i in bound(10)..bound(2){x=x*7+i;} print(x);
+                for i in 18446744073709551613..18446744073709551615{x=x*2+i;} print(x);
+                var y=0;
+                for i in 0..18446744073709551615{y=y+i;} print(y);
+            }"""
+        lines = self.cli("run", self.put(src), "--speed").stdout.decode().splitlines()
+        n = 2**64 - 1
+        self.assertEqual(lines, ["!!7", "20", str(n * (n-1) // 2 % (n+1))])
+
+    def test_speed_preserves_effects_and_traps(self):
+        for body, code in [("x=x*2+i/0;", "R102"), ("x=x*2+a[i];", "R101"),
+                           ("z=z+1i64;", "R110"), ("x=x*2+to_u64(-1);", "R110")]:
+            src = ("fn main(){buffer a[1];var x=0;var z=9223372036854775807i64;"
+                   "for i in 0..3{" + body + "}}")
+            result = self.cli("run", self.put(src), "--speed", "--json", status=4)
+            self.assertEqual(json.loads(result.stderr)["code"], code)
+        src = """fn main(){var x=1;for i in 0..7{x=x*x+i;write(x);if i==3{break;}}}"""
+        self.assertEqual(self.cli("run", self.put(src), "--speed").stdout, b"12639")
 
     def test_speed_loop_tails(self):
         src = ROOT / "bench" / "compare" / "direct.rj"

@@ -88,7 +88,7 @@ static void parse_args(Options &o, int argc, char **argv) {
     if (fs::path(o.file).extension() != ".rj") invalid("expected a .rj source path");
     if (o.check && o.replace) invalid("choose --check or --write");
     if (o.size && o.speed) invalid("choose --size or --speed");
-    if (o.emit && (o.size || o.speed)) invalid("optimization flags apply only to native builds");
+    if (o.emit && o.size) invalid("--size applies only to native builds");
     if (o.emit && o.force && o.output.empty()) invalid("--force requires an output file");
 }
 
@@ -116,7 +116,7 @@ static int driver(Options &o) {
         return 0;
     }
     auto program = load_program(o.file, o.files);
-    auto result = compile(program, o.files, o.machine, o.cmd == "check");
+    auto result = compile(program, o.files, o.machine, o.cmd == "check", o.speed);
     if (result.buffer_bytes > o.budget)
         fail({}, "E330", "declared buffer bound " + to_string(result.buffer_bytes) +
              " bytes exceeds limit " + to_string(o.budget));

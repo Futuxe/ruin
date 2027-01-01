@@ -31,6 +31,8 @@ class Lower {
     unsigned payload_width(const Decl &agent) const;
     std::map<string, uint64_t> buffers;
     bool emitting = true, has_agents = false;
+    const bool speed;
+    void accelerate(const Node &n, size_t mark, const string &first = {}, const string &end = {});
     const Decl *current = nullptr;
     string code;
     int indent = 0, serial = 0, loops = 0;
@@ -54,6 +56,7 @@ class Lower {
     uint64_t check_graph();
     void mark_reachable();
 public:
+    explicit Lower(bool optimize) : speed(optimize) {}
     Compilation generate(const vector<Decl> &program, const vector<string> &files, bool machine, bool check);
 };
 }

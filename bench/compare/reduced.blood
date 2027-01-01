@@ -1,0 +1,21 @@
+namespace fold
+
+@overflow(wrap)
+priv fn fold(count: u64) -> u64 {
+    let n = count
+    let sum: u64 = 1
+    while n > 0 {
+        n -= 1
+        sum = (sum * 1664525 + n) % 1000000007
+    }
+    sum
+}
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let count = std.num.parse_u64(args[0]) ?? 0
+        let result = fold(count)
+        std.sys.Stdio.write_out("$result\n")?
+    }
+}

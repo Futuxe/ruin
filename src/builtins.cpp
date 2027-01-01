@@ -18,6 +18,13 @@ Value Lower::call(const Node &n) {
         bool nl = name == "print";
         string io;
         if (v.type == Type::number || v.type == Type::integer) {
+            if (speed) {
+                uses.insert("decimal");
+                string negative = v.type == Type::number ? "false" : "(" + v.code + " < 0)";
+                line("if (!rj_decimal((uint64_t)" + v.code + ", " + negative + ", " +
+                     (nl ? "true" : "false") + ")) " + trap(t, "R104", "stdout write failed"));
+                return {Type::unit, ""};
+            }
             string spec = v.type == Type::number ? "PRIu64" : "PRId64";
             io = "printf(\"%\" " + spec + " " + cstr(nl ? "\n" : "") + ", " + v.code + ")";
         } else {

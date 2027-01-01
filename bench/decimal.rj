@@ -1,0 +1,7 @@
+fn main() {
+    var n = parse_u64(arg(0));
+    while n > 0 {
+        n = n - 1;
+        print(n);
+    }
+}

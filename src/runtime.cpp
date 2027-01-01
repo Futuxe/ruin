@@ -44,6 +44,48 @@ string runtime(const vector<string> &files, bool machine, const std::set<string>
         if (uses.count("bytes")) c += "    _setmode(_fileno(stdout), _O_BINARY);\n";
         c += "#endif\n}\n";
     }
+    if (uses.count("decimal")) c += R"C(
+// Two decimal digits per division. Negate in unsigned arithmetic for INT64_MIN.
+static bool rj_decimal(uint64_t x, bool negative, bool newline) {
+    static const char digits[] =
+        "00010203040506070809101112131415161718192021222324"
+        "25262728293031323334353637383940414243444546474849"
+        "50515253545556575859606162636465666768697071727374"
+        "75767778798081828384858687888990919293949596979899";
+    char buf[22], *end = buf + sizeof buf, *p = end;
+    if (newline) *--p = '\n';
+    if (negative) x = 0 - x;
+    while (x >= 100) {
+        unsigned i = (unsigned)(x % 100) * 2;
+        x /= 100;
+        *--p = digits[i+1];
+        *--p = digits[i];
+    }
+    *--p = digits[x*2+1];
+    if (x >= 10) *--p = digits[x*2];
+    if (negative) *--p = '-';
+    size_t count = (size_t)(end - p);
+    return fwrite(p, 1, count, stdout) == count;
+}
+)C";
+    if (uses.count("advance")) c += R"C(
+// Apply a power of (x,i) -> (a*x + b*i + c, i+d) using repeated squaring.
+static uint64_t rj_advance(uint64_t steps, uint64_t x, uint64_t i, uint64_t d,
+                           uint64_t a, uint64_t b, uint64_t c) {
+    while (steps) {
+        if (steps & 1) {
+            x = a*x + b*i + c;
+            i += d;
+        }
+        steps >>= 1;
+        c = (a+1)*c + b*d;
+        b *= a+1;
+        a *= a;
+        d += d;
+    }
+    return x;
+}
+)C";
     if (uses.count("parse")) c += R"C(
 static uint64_t rj_parse(const char *s, const char *file, int l, int col) {
     uint64_t n = 0;

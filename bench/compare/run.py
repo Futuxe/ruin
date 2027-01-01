@@ -1,4 +1,4 @@
-"""One-host comparison of the same wrapping u64 recurrence, for Linux x86-64."""
+"""One-host comparison of two wrapping u64 recurrences, for Linux x86-64."""
 import json
 import os
 from pathlib import Path
@@ -18,7 +18,7 @@ from bench.measure import cpu, oracle
 HERE = ROOT / "bench/compare"
 CC = os.environ.get("CC", "clang")
 RUSTC = os.environ.get("RUSTC", "rustc")
-COUNT = 134217728
+CASES = {'direct': 134217728, 'reduced': 8388608}
 REPEATS = 21
 
 
@@ -31,27 +31,43 @@ def invoke(cmd, cwd=ROOT, expected=None):
     return elapsed, run.stdout.decode().strip()
 
 
-def benchmark(tmp):
+def reference(case, count):
+    if case == "direct":
+        return oracle(count)
+    x = 1
+    for i in reversed(range(count)):
+        x = ((x * 1664525 + i) % (1 << 64)) % 1000000007
+    return f"{x}\n".encode()
+
+
+def benchmark(tmp, case, iterations):
     os.environ["BLOOD_CPU"] = "x86-64"
     os.environ["BLOOD_CC"] = shutil.which(CC) or CC
     os.environ["CC"] = CC
     package = tmp / "fold"
     shutil.copytree(HERE / "fold", package)
+    if case == "reduced":
+        shutil.copyfile(HERE / "reduced.blood", package / "main.blood")
+    source = "bench/compare/" + case
     # Run 0.1's emitted C under the same compiler flags as the current speed profile.
     raw = tmp / "ruin01.c"
     compilers = {
-        "ruin": [str(ROOT / "ruin"), "build", "bench/compare/direct.rj", "--speed"],
-        "c": [CC, "-std=c11", "-O3", "bench/compare/direct.c"],
-        "rust": [RUSTC, "-C", "opt-level=3", "bench/compare/direct.rs"],
+        "ruin": [str(ROOT / "ruin"), "build", source + ".rj", "--speed"],
+        "c": [CC, "-std=c11", "-O3", source + ".c"],
+        "rust": [RUSTC, "-C", "opt-level=3", source + ".rs"],
         "blood": ["blood", "build", "--release"],
     }
+    # Isolate frontend optimizations from the C compiler's own -O3 passes.
+    plain = tmp / "plain.c"
+    invoke([str(ROOT / "ruin"), "build", source + ".rj", "--emit-c", "-o", str(plain)])
+    compilers["plain"] = [CC, "-std=c11", "-O3", str(plain)]
     old = os.environ.get("RUIN_OLD")
     if old:
-        invoke([old, "build", "bench/compare/direct.rj", "--emit-c", "-o", str(raw)])
+        invoke([old, "build", source + ".rj", "--emit-c", "-o", str(raw)])
         compilers["ruin01"] = [CC, "-std=c11", "-O3", str(raw)]
-    info = {"cpu": cpu(), "platform": platform.platform(), "count": COUNT, "runs": REPEATS,
+    info = {"case": case, "cpu": cpu(), "platform": platform.platform(), "count": iterations, "runs": REPEATS,
             "BLOOD_CPU": os.environ["BLOOD_CPU"], "cc": CC}
-    expected = oracle(COUNT)
+    expected = reference(case, iterations)
     info["checksum"] = expected.decode().strip()
     print("HOST", json.dumps(info), flush=True)
     results = {}
@@ -61,14 +77,11 @@ def benchmark(tmp):
         version = invoke([args[0], "--version"])[1].splitlines()[0]
         build, _ = invoke([*args, "-o", dest], package if name == "blood" else ROOT)
         # Compare equally stripped files. Never include a build or strip in runtime samples.
-        if name in ("ruin", "ruin01", "c") and shutil.which("objdump"):
-            # Expose code shape so performance differences can be investigated.
-            print(name, invoke(["objdump", "-d", "--disassemble=main", dest])[1], flush=True)
         invoke(["strip", dest])
         for count in (0, 1, 257, 65537):
-            invoke([dest, str(count)], expected=oracle(count))
-        invoke([dest, str(COUNT)], expected=expected)
-        flags = [Path(arg).name if arg == str(raw) else arg for arg in args[1:]]
+            invoke([dest, str(count)], expected=reference(case, count))
+        invoke([dest, str(iterations)], expected=expected)
+        flags = [Path(arg).name if arg in (str(raw), str(plain)) else arg for arg in args[1:]]
         result = dict(version=version, flags=flags, first_build_ms=round(build, 3),
                       stripped_bytes=Path(dest).stat().st_size, run_ms=[], rss_kib=[])
         print("BUILD", name, json.dumps(result), flush=True)
@@ -78,7 +91,7 @@ def benchmark(tmp):
     for rep in range(REPEATS):
         rng.shuffle(order)
         for name in order:
-            cmd = [str(tmp / (name + "-bin")), str(COUNT)]
+            cmd = [str(tmp / (name + "-bin")), str(iterations)]
             ms, _ = invoke(cmd, expected=expected)
             results[name]["run_ms"].append(round(ms, 4))
             if rep < 5:
@@ -93,5 +106,6 @@ def benchmark(tmp):
 
 
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory() as tmp:
-        benchmark(Path(tmp))
+    for case, iterations in CASES.items():
+        with tempfile.TemporaryDirectory() as tmp:
+            benchmark(Path(tmp), case, iterations)
