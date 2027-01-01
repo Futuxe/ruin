@@ -1,7 +1,7 @@
 #include "lower.hpp"
 
 namespace rj {
-string scheduler(const vector<const Decl *> &agents, bool discard) {
+string scheduler(const vector<Mailbox> &agents, bool discard, bool forwards) {
     if (agents.empty()) return "";
     const bool multiple = agents.size() > 1;
     const auto count = to_string(agents.size());
@@ -28,29 +28,38 @@ static void rj_schedule(unsigned id) {
     }
     string dispatch;
     for (size_t i = 0; i < agents.size(); ++i) {
-        const auto &d = *agents[i];
+        const auto &d = *agents[i].decl;
+        auto width = agents[i].width;
         string id = to_string(i), name = d.name.text, cap = to_string(d.capacity);
         string q = "q_" + name, type = ctype(d.params[0].type);
-        c += "static struct { unsigned first, used; " + type + " data[" + cap + "]; } " + q + ";\n";
+        string stored = d.params[0].type == Type::number ? "uint" + to_string(width * 8) + "_t" : type;
+        c += "static struct { unsigned ";
+        if (width) c += "first, ";
+        c += "used; ";
+        if (width) c += stored + " data[" + cap + "]; ";
+        c += "} " + q + ";\n";
         if (!multiple) c += "static bool rj_ready(void) { return " + q + ".used != 0; }\n";
         c += "static bool push_" + name + "(" + type + " message) {\n";
         c += "    if (" + q + ".used == " + cap + ") return false;\n";
         if (multiple) c += "    if (!" + q + ".used) rj_schedule(" + id + ");\n";
-        c += "    " + q + ".data[(" + q + ".first + " + q + ".used) % " + cap + "] = message;\n";
+        if (width) c += "    " + q + ".data[(" + q + ".first + " + q + ".used) % " + cap + "] = message;\n";
         c += "    ++" + q + ".used;\n    return true;\n}\n";
         if (discard) {
             c += "static void drop_" + name + "(void) {\n";
             if (multiple) c += "    if (" + q + ".used) rj_remove(" + id + ");\n";
-            c += "    " + q + ".first = " + q + ".used = 0;\n}\n";
+            if (width) c += "    " + q + ".first = 0;\n";
+            c += "    " + q + ".used = 0;\n}\n";
         }
         // Remove the message before invoking user code, so even capacity-one
         // mailboxes can accept a self-send. Rotate any backlog before new work.
         if (multiple) dispatch += "    case " + id + ": {\n";
-        dispatch += "        " + type + " message = " + q + ".data[" + q + ".first];\n";
-        dispatch += "        " + q + ".first = (" + q + ".first + 1) % " + cap + ";\n";
+        if (width) {
+            dispatch += "        " + type + " message = " + q + ".data[" + q + ".first];\n";
+            dispatch += "        " + q + ".first = (" + q + ".first + 1) % " + cap + ";\n";
+        }
         dispatch += "        --" + q + ".used;\n";
         if (multiple) dispatch += "        if (" + q + ".used) rj_schedule(" + id + ");\n";
-        dispatch += "        f_" + name + "(message);\n";
+        dispatch += "        f_" + name + (width ? "(message);\n" : "(0);\n");
         if (multiple) dispatch += "        break;\n    }\n";
     }
     c += "static bool rj_step(void) {\n    if (!rj_ready()) return false;\n";
@@ -61,9 +70,28 @@ static void rj_schedule(unsigned id) {
 )C";
     c += dispatch;
     if (multiple) c += "    }\n";
-    return c + R"C(    return true;
-}
-static bool rj_drain(uint64_t turns) {
+    c += "    return true;\n}\n";
+    // A single non-sending handler cannot observe or modify its mailbox.
+    // Hand it contiguous spans and update the ring once per span, including
+    // partial drains. Self-sends and multiple agents keep the exact turn loop.
+    if (!multiple && !forwards && agents[0].decl->capacity > 1) {
+        const auto &d = *agents[0].decl;
+        string name = d.name.text, q = "q_" + name, cap = to_string(d.capacity);
+        c += "static bool rj_drain(uint64_t turns) {\n";
+        c += "    unsigned left = turns < " + q + ".used ? (unsigned)turns : " + q + ".used;\n";
+        c += "    " + q + ".used -= left;\n";
+        if (agents[0].width) {
+            c += "    while (left) {\n";
+            c += "        unsigned start = " + q + ".first, take = " + cap + " - start;\n";
+            c += "        if (take > left) take = left;\n";
+            c += "        for (unsigned i = 0; i < take; ++i) f_" + name + "(" + q + ".data[start + i]);\n";
+            c += "        left -= take;\n";
+            c += "        " + q + ".first = start + take == " + cap + " ? 0 : start + take;\n";
+            c += "    }\n";
+        } else c += "    for (unsigned i = 0; i < left; ++i) f_" + name + "(0);\n";
+        return c + "    return !rj_ready();\n}\n\n";
+    }
+    return c + R"C(static bool rj_drain(uint64_t turns) {
     while (turns && rj_step()) --turns;
     return !rj_ready();
 }

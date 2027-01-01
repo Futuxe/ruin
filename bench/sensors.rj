@@ -1,0 +1,19 @@
+// Queue one full batch of 8-bit samples in u64 messages.
+agent total(sample: u64) capacity 1048576 {
+    state sum = 0;
+    state count = 0;
+    sum = sum + sample;
+    count = count + 1;
+    if count == 1048576 {
+        print(sum);
+    }
+}
+
+fn main() {
+    var n = parse_u64(arg(0));
+    while n > 0 {
+        n = n - 1;
+        send(total, n % 256);
+    }
+    assert(drain(1048576));
+}

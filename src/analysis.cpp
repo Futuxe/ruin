@@ -35,6 +35,33 @@ void Lower::mark_reachable() {
     }
 }
 
+// Called only after checking a send. Every reachable producer contributes a
+// bound, even inside a handler or a failed try_send. An unknown value always
+// widens the entire mailbox. Do not assume wrapping +, -, or * preserve ranges.
+uint64_t Lower::unsigned_bound(const Node &v) {
+    if (v.op == Op::value && v.tok.kind == Kind::number) return number(v.tok);
+    if (v.op == Op::call && v.tok.text == "read_byte") return 256; // includes EOF
+    if (v.op == Op::index && lookup(v.tok).value.type == Type::bytes) return UINT8_MAX;
+    if (v.op == Op::binary && v.tok.text == "%" && v.args[1].tok.kind == Kind::number)
+        return number(v.args[1].tok) - 1; // zero traps before the send
+    return UINT64_MAX;
+}
+
+unsigned Lower::payload_width(const Decl &a) const {
+    auto it = max_payload.find(a.name.text);
+    if (!reads_payload.count(a.name.text) || it == max_payload.end()) return 0;
+    switch (a.params[0].type) {
+        case Type::number:
+            if (it->second <= UINT8_MAX) return 1;
+            if (it->second <= UINT16_MAX) return 2;
+            if (it->second <= UINT32_MAX) return 4;
+            return 8;
+        case Type::boolean: return 1;
+        case Type::str: return sizeof(const char *);
+        default: return 8;
+    }
+}
+
 // Sum each function's declared buffers, including mutually exclusive blocks.
 // Sibling calls run sequentially, so take their maximum. Main remains active
 // during dispatch, but handler sends never call another handler synchronously.

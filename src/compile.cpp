@@ -102,6 +102,8 @@ Value Lower::expr(const Node &n) {
     if (n.op == Op::value) {
         if (n.tok.kind != Kind::word || op == "true" || op == "false") return literal(n.tok);
         auto v = lookup(n.tok).value;
+        if (current->agent() && current->params[0].name.text == op)
+            reads_payload.insert(current->name.text);
         if (v.type == Type::buffer || v.type == Type::bytes) fail(n.tok.at, "E305", "use an index or len(buffer)");
         return v;
     }
@@ -348,6 +350,12 @@ Compilation Lower::generate(const vector<Decl> &program, const vector<string> &f
     result.buffer_bytes = check_graph();
     result.reachable = live.size();
     result.agents = agents.size();
+    vector<Mailbox> boxes;
+    for (auto *a : agents) {
+        auto width = payload_width(*a);
+        result.payload_bytes += width * a->capacity;
+        boxes.push_back({a, width});
+    }
     if (check) return result;
     emitting = true;
     line(uses.count("args") ? "int main(int argc, char **argv) {" : "int main(void) {");
@@ -363,7 +371,7 @@ Compilation Lower::generate(const vector<Decl> &program, const vector<string> &f
     --indent;
     line("}");
     result.code = runtime(files, machine, uses) + prototypes + "\n";
-    result.code += scheduler(agents, uses.count("discard"));
+    result.code += scheduler(boxes, uses.count("discard"), forwards);
     result.code += code;
     return result;
 }

@@ -124,6 +124,7 @@ static int driver(Options &o) {
         std::cout << "{\"files\":" << o.files.size() << ",\"declarations\":" << program.size()
                   << ",\"reachable\":" << result.reachable << ",\"agents\":" << result.agents
                   << ",\"message_slots\":" << result.message_slots
+                  << ",\"payload_bytes\":" << result.payload_bytes
                   << ",\"buffer_bytes\":" << result.buffer_bytes << "}\n";
     }
     if (o.cmd == "check") return 0;

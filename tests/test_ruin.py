@@ -123,7 +123,7 @@ class Ruin(unittest.TestCase):
             fn main(){buffer tmp[5];sibling();send(a,1);assert(step());}""")
         report = json.loads(self.cli("check", src, "--resources", "--json").stdout)
         self.assertEqual(report, dict(files=1, declarations=4, reachable=4, agents=1,
-                                      message_slots=3, buffer_bytes=155 * 8))
+                                      message_slots=3, payload_bytes=0, buffer_bytes=155 * 8))
         for command in ["check", "build", "run"]:
             p = self.cli(command, src, "--json", "--max-buffer-bytes", "1239", status=1,
                          cc="compiler-must-not-run")
@@ -399,6 +399,43 @@ class Ruin(unittest.TestCase):
             send(tick,false); assert(step()); discard(tick);
         }"""
         self.assertEqual(self.output(s), "1\n2\n3\n42\n4\n")
+
+    def test_compact_mailboxes(self):
+        for expression, width in [("255", 1), ("256", 2), ("65536", 4), ("4294967296", 8),
+                                  ("argc() % 256", 1), ("read_byte()", 2), ("argc()", 8),
+                                  ("0 - 1", 8), ("chunk[0]", 1)]:
+            with self.subTest(expression=expression):
+                self.put("agent a(n:u64) capacity 5 {print(n);} fn main(){bytes chunk[1];"
+                         "send(a," + expression + ");assert(drain(1));}")
+                r = json.loads(self.cli("check", self.file, "--resources").stdout)
+                self.assertEqual(r["payload_bytes"], 5 * width)
+        src = """agent a(n:u64) capacity 2 {print(n); if n==1 {send(a,65537);}}
+            fn main(){send(a,1); assert(try_send(a,2));assert(drain(4));}"""
+        self.assertEqual(self.output(src), "1\n2\n65537\n")
+        self.assertEqual(json.loads(self.cli("check", self.file, "--resources").stdout)["payload_bytes"], 8)
+        self.assertEqual(self.output("""agent a(n:str) capacity 3 {print(len(n));}
+            fn main(){send(a,"abc");assert(drain(1));}"""), "3\n")
+
+    def test_batch_drain(self):
+        s = """agent tick(n:u64) capacity 5 {write(n);}
+            fn main(){
+                for i in 0..5 {send(tick,i%256);}
+                assert(!drain(0)); assert(!drain(3)); assert(pending(tick)==2);
+                send(tick,5);send(tick,6);send(tick,7);assert(!try_send(tick,8));
+                assert(step()); assert(!drain(3)); assert(pending(tick)==1);
+                send(tick,8);assert(drain(18446744073709551615));assert(!step());
+                send(tick,9);discard(tick);send(tick,10);assert(drain(1));
+            }"""
+        self.assertEqual(self.output(s), "01234567810")
+
+    def test_signal_mailbox(self):
+        s = """fn make()->u64{write("!");return 11;}
+            agent tick(unused:u64) capacity 2 {state n=0;n=n+1;write(n);}
+            fn main(){send(tick,make());send(tick,22);assert(!try_send(tick,make()));
+                assert(!drain(1));assert(step());send(tick,0);discard(tick);assert(!step());}"""
+        self.assertEqual(self.output(s), "!!12")
+        self.assertEqual(json.loads(self.cli("check", self.file, "--resources").stdout)["payload_bytes"], 0)
+        self.assertNotIn(b"data[", self.cli("build", self.file, "--emit-c").stdout)
 
     def test_single_agent(self):
         s = """agent down(n:u64) capacity 1 { write(n); if n>1 {send(down,n-1);} }

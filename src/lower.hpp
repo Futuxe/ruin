@@ -9,7 +9,12 @@ struct Binding { Value value; bool writable; uint64_t count = 0; };
 
 string ctype(Type type);
 string signature(const Decl &d);
-string scheduler(const vector<const Decl *> &agents, bool discard);
+// Physical storage is private. The public parameter type never changes.
+struct Mailbox {
+    const Decl *decl;
+    unsigned width;
+};
+string scheduler(const vector<Mailbox> &boxes, bool discard, bool forwards);
 string runtime(const vector<string> &files, bool machine, const std::set<string> &uses);
 
 // Name resolution, type checking and lowering share a walk. Code is buffered
@@ -19,7 +24,11 @@ class Lower {
     vector<const Decl *> agents;
     std::map<string, vector<Token>> calls;
     vector<std::map<string, Binding>> scopes;
-    std::set<string> uses, live;
+    std::set<string> uses, live, reads_payload;
+    std::map<string, uint64_t> max_payload;
+    bool forwards = false;
+    uint64_t unsigned_bound(const Node &value);
+    unsigned payload_width(const Decl &agent) const;
     std::map<string, uint64_t> buffers;
     bool emitting = true, has_agents = false;
     const Decl *current = nullptr;

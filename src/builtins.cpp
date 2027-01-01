@@ -159,6 +159,12 @@ Value Lower::agent_call(const Node &n) {
         return temp(Type::unit, "drop_" + id + "()");
     }
     auto v = expect(n.args[1], found->second->params[0].type);
+    if (live.count(current->name.text)) {
+        if (current->agent()) forwards = true;
+        auto &bound = max_payload[id];
+        auto limit = unsigned_bound(n.args[1]);
+        if (limit > bound) bound = limit;
+    }
     string push = "push_" + id + "(" + v + ")";
     if (name == "try_send") return temp(Type::boolean, push);
     line("if (!" + push + ") " + trap(t, "R107", "mailbox full, use try_send or drain"));
