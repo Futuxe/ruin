@@ -22,7 +22,7 @@ fn main() {
 }
 ```
 
-This prints 3, 2, the message and 1 on separate lines. Each agent declaration names a single static mailbox and a handler with one immutable scalar message parameter. Place any `state name: type = literal;` declarations first. The type can be inferred. Each state value is private, mutable and initialized once. Regular bindings and local buffers start fresh per turn. Messages copy a u64, bool or immutable string pointer. No agent handles escape at runtime. Targets are resolved by name at compile time.
+This prints 3, 2, the message and 1 on separate lines. Each reachable agent declaration names a single static mailbox and a handler with one immutable scalar message parameter. Place any `state name: type = literal;` declarations first. The type can be inferred. Each state value is private, mutable and initialized once. Regular bindings and local buffers start fresh per turn. Messages copy a u64, i64, bool or immutable string pointer. No agent handles escape at runtime. Targets are resolved by name at compile time.
 
 ## API and costs
 
@@ -48,6 +48,12 @@ A handler that blocks or loops forever stops all delivery. A turn budget cannot 
 
 ## Storage
 
-For each mailbox the generated C contains two unsigned counters and a static array of capacity times the C element size, subject to alignment. State uses static storage as well. Total mailbox capacity is limited to 1,048,576 positive scalar slots across agents. Multiple agents share a circular ready queue containing one unsigned index per agent and two counters. With one agent only its mailbox counters are needed. No per-message allocation, scheduler thread or hardware parallelism.
+Total mailbox capacity is limited to 1,048,576 positive scalar slots across referenced agents. Every individual capacity also has this limit. An unreferenced agent emits no mailbox or handler. A referenced mailbox stores an unsigned count, an optional ring index, and its payload array. State uses static storage as well. Multiple agents share a circular ready queue containing one unsigned index per agent and two counters. There is no per-message allocation, scheduler thread or hardware parallelism.
+
+`ruin check FILE.rj --resources` includes the total payload array size in `payload_bytes`. Counters, padding and state are separate. If the handler never reads its argument, the compiler only counts messages. Enqueue still evaluates the argument and applies the capacity check.
+
+For u64 messages the compiler inspects all reachable sends, including `try_send` and sends in handlers. It recognizes unsigned literals, byte elements, `read_byte()` including EOF, and remainders with a literal divisor. Each slot takes the smallest safe width of 1, 2, 4 or 8 bytes. Any unbounded producer forces 8 bytes. A [batch of 1,048,576 readings](../bench/sensors.rj) taken modulo 256 needs 1 MiB for payloads. The handler still receives a u64. Signed integers use 8 bytes. A boolean uses one byte on tested targets and a string uses one pointer.
+
+A sole handler that cannot send cannot observe the queue changing during dispatch. The compiler drains contiguous spans in order. With no `step()` and only literal budgets at least as large as capacity, each batch starts at index zero and the ring head is omitted. Partial drains retain pending messages. Self-sends and multiple handlers use turn-by-turn dispatch.
 
 Run `ruin build examples/agents.rj --emit-c` to inspect the two-stage [example](../examples/agents.rj). Compare it with `ruin build examples/hello.rj --emit-c`.

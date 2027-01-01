@@ -1,4 +1,4 @@
-# Ruin
+# Ruin 0.2.0
 
 Ruin is an experimental, statically typed language for small native programs. Put a program in a `.rj` file, check it locally, then compile it with a C11 toolchain. The executable runs without Ruin installed.
 
@@ -24,6 +24,26 @@ make -j2
 ```
 
 Expect `Hello, Ruin!`, then `12`, then two lines containing `24` and `42`. Use another output name or add `--force` when rebuilding an existing binary.
+
+## Build an app for repeated use
+
+```sh
+./ruin check examples/temperatures.rj --resources
+./ruin build examples/temperatures.rj --speed -o temperatures
+./temperatures
+```
+
+Launch the resulting binary directly. The `run` command rebuilds on every invocation. Rebuild existing apps to pick up compiler improvements. The [measurements](bench/performance.md) cover standalone executables, including CPU time and peak resident memory.
+
+## What's new
+
+- Put shared functions and agents in [local modules](examples/lib/temperature.rj). The [temperature converter](examples/temperatures.rj) uses signed arithmetic, a range loop and an agent to process readings.
+- Use `bytes` for compact binary data and [block I/O](examples/block_copy.rj). The compiler checks lengths and values.
+- Inspect storage before you run. `ruin check examples/squares.rj --resources` reports a 64-byte buffer bound. Add `--max-buffer-bytes 64` to enforce it.
+- Try `--speed` for -O3, faster integer formatting and shortcuts for eligible arithmetic loops, or `--size` for a stripped size-optimized binary. The default remains -O2. Each workload can respond differently.
+- Mailboxes automatically use narrower storage where the compiler can prove the range of every message. The public message type stays unchanged.
+
+Projects upgrading from 0.1 may need to rename identifiers that collide with [new keywords or builtins](docs/language.md). Unsigned arithmetic still wraps. Signed arithmetic checks overflow.
 
 ## Install from source
 
@@ -80,8 +100,8 @@ For PowerShell include your installation's `ucrt64\bin` and the directory contai
 | Understand the design and Blood comparison | [Design](docs/design.md) |
 | Reproduce measurements and check regressions | [Benchmarks](bench/README.md) |
 
-## Scope of 0.1
+## Scope of 0.2
 
-This is a small compiler with single-file programs, unsigned integers, booleans, immutable strings, fixed local buffers and optional cooperative agents. It has no user heap, modules, networking, floating point, recursion or parallel execution. Input and output use the host C library. Checks cover type errors, array bounds, invalid integer parsing and several resource limits. Programs can still block, exhaust the host stack or loop forever. Run trusted code only.
+This is a small compiler with local imports, signed and unsigned 64-bit integers, booleans, immutable strings, fixed local buffers and optional cooperative agents. It has no user heap, package manager, networking, floating point, recursion or parallel execution. Input and output use the host C library. Checks cover type errors, array bounds, invalid integer parsing and several resource limits. Programs can still block, exhaust the host stack or loop forever. Run trusted code only.
 
-Use `make test` for the public CLI and runtime suite. The [CI workflow](.github/workflows/test.yml) covers GCC and Clang on Linux, Apple Clang on macOS and MinGW-w64 on Windows. The next priorities are stack-budget analysis, richer data types and evaluating additional backends against the same benchmarks.
+Use `make test` for the public CLI and runtime suite. The [CI workflow](.github/workflows/test.yml) covers GCC and Clang on Linux, Apple Clang on macOS and MinGW-w64 on Windows. The next priorities are target-specific stack accounting, structured messages and profiling larger real applications.

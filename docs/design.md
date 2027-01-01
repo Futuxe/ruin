@@ -1,6 +1,8 @@
-# Ruin 0.1 design
+# Ruin design
 
-Ruin is for small native tools and deterministic event processing. Goals are a short edit cycle, bounded storage where possible, clear failure sites and a compiler simple enough to audit. One UTF-8 .rj file is one program. No package resolution, telemetry, runtime daemon, VM or automatic network access.
+## Original 0.1 scope
+
+Ruin is for small native tools and deterministic event processing. Goals are a short edit cycle, bounded storage where possible, clear failure sites and a compiler simple enough to audit. The first release used one UTF-8 .rj file per program. No package resolution, telemetry, runtime daemon, VM or automatic network access.
 
 ## Language
 
@@ -51,3 +53,19 @@ Use hand-written C11 controls with the same compiler, optimizer and I/O. Compare
 - Lower `for i in 0..n` to an exclusive integer range with bounds evaluated once left to right. Loop bindings are immutable. Break and continue target the innermost loop.
 - Compute a conservative bound on declared buffer bytes along a call path, including main during agent dispatch. Expose optional resource reporting and a build-time buffer budget. This is a source-level metric. Stack frames, scalar values, C library calls and compiler optimizations vary by target.
 - Keep one native translation unit. Check every declaration even if unreachable. Exclude unused functions and their helper dependencies from emitted C. Compare build cost and output sizes with 0.1 before drawing conclusions.
+
+## Native code optimizations
+
+The frontend keeps effectful expressions and checks in evaluation order. Pure arithmetic can stay inside the generated expression. A simple while condition stays in the C loop header. This exposes induction variables to the backend. For complex tests the compiler emits the necessary statements inside the loop so that continue re-evaluates them. Mailbox analysis and [batch dispatch](agents.md#storage) apply in every profile.
+
+In `--speed` builds, [affine.cpp](../src/affine.cpp) recognizes certain pure unsigned recurrences. It first validates the ordinary loop. The index must be an unsigned range or a countdown to zero with a proven unit decrement. The body must update a single u64 accumulator as `x = a*x + b*i + c` with constant coefficients, besides decrementing the index where applicable. The analysis accounts for whether the decrement precedes the update. It rejects calls, indexed loads, division, modulo, branches, checked signed operations, cross-products of varying values and other effects. It leaves trivial increments and constant assignments for the backend.
+
+For a step that also advances i by d, performing two steps replaces the coefficients by `(a*a, (a+1)*b, (a+1)*c + b*d, 2*d)`. The emitted helper squares the step and applies the powers selected by the bits of the trip count. All operations wrap modulo 2⁶⁴, exactly as in the original loop. This takes at most 64 rounds and constant space. It may add code or cost more for very short loops. Bound expressions still run once in order, even for empty ranges.
+
+The speed profile also emits a small decimal writer when needed. It formats two digits per division in a 22-byte local buffer using a 200-digit lookup table and one checked fwrite. This includes the signed minimum via unsigned negation. Other profiles use the C library's decimal formatter.
+
+## Performance references
+
+Rust's [buffered writer](https://doc.rust-lang.org/std/io/struct.BufWriter.html) illustrates why batching short writes can help. Its [build profiles](https://doc.rust-lang.org/cargo/reference/profiles.html) document optimizer tradeoffs. Ruin gives the caller explicit, bounded byte storage and independent speed and size options. Both preserve checks.
+
+The [Blood benchmark methodology](https://github.com/anomalyco/blood-benchmarks/blob/main/METHODOLOGY.md) emphasizes matching targets, overflow behavior, output validation and reporting noisy measurements. The [Ruin comparison](../bench/performance.md) uses wrapping arithmetic, the same arguments and verified output on one host. Ruin does not require either reference compiler outside that optional benchmark.

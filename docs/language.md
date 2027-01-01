@@ -1,6 +1,12 @@
-# Ruin 0.1 language and standard library
+# Ruin 0.2 language and standard library
 
-One UTF-8 file with a `.rj` suffix contains declarations in any order. Exactly one entry point must be `fn main() { ... }`. Write ASCII names matching `[A-Za-z_][A-Za-z_0-9]*`. Names are case-sensitive. Use LF or CRLF, no byte order mark and no NUL bytes. A double slash starts a line comment. Whitespace separates tokens. Statements have a semicolon except after a block.
+Each UTF-8 file with a `.rj` suffix contains declarations in any order. Exactly one entry point must be `fn main() { ... }`. Write ASCII names matching `[A-Za-z_][A-Za-z_0-9]*`. Names are case-sensitive. Use LF or CRLF, no byte order mark and no NUL bytes. A double slash starts a line comment. Whitespace separates tokens. Statements have a semicolon except after a block.
+
+## Local imports
+
+Put `import "lib/temperature.rj";` at the top of a file, before any declarations. Give check, run or build the entry file. Imports are relative to the importing file. Use forward slashes and keep the resolved files within the entry file's directory tree. A canonical path is loaded once. Imports can share dependencies, and cycles fail at the closing import. All files share one namespace. There are no aliases or implicit downloads. Only the entry file may define main. See [the complete example](../examples/temperatures.rj).
+
+All declarations are checked, including unused ones. Starting from main, the compiler follows function calls and named agent references, including references in conditional code. It omits unreferenced functions, agents and runtime dependencies from generated C. An imported file with an error is identified by its own path. The limit is 256 files, 32 levels including the entry file, and 8 MiB or 250,000 tokens across the whole project.
 
 ## Functions and bindings
 
@@ -27,25 +33,48 @@ fn main() {
 - Arguments are immutable values. A function without a result type can end naturally or use `return;`. A typed function must return a matching value on all paths. The checker conservatively assumes a loop can execute zero times.
 - Bind once with `let` and use `var` for reassignment. Both require an initializer. The optional annotation checks its type. Blocks have lexical scope. Redeclaring a visible binding is an error. Separate sibling blocks can reuse names.
 - Calls may refer forward. A call returning a value must use that value. A call with no result is a statement. Direct and mutual recursion are rejected. Only the runtime can call main. Functions and agents share one declaration namespace with builtins.
-- Keywords are `fn`, `agent`, `state`, `capacity`, `let`, `var`, `buffer`, `if`, `else`, `while`, `return`, `true`, `false`, `u64`, `bool` and `str`.
+- Keywords are `import`, `for`, `in`, `break`, `continue`, `bytes`, `i64`, `fn`, `agent`, `state`, `capacity`, `let`, `var`, `buffer`, `if`, `else`, `while`, `return`, `true`, `false`, `u64`, `bool` and `str`.
+
+## Ranges and loops
+
+```rj
+fn main() {
+    var sum = 0i64;
+    for n in -2..5i64 {
+        if n == 0i64 {
+            continue;
+        }
+        if n > 3i64 {
+            break;
+        }
+        sum = sum + n;
+    }
+    print(sum);
+}
+```
+
+This prints 3. Both bounds have the same integer type. They run once, left to right. The loop variable is immutable and increases by one, excluding the upper bound. An empty or reversed range runs zero times. No sequence is allocated. Break exits the nearest loop. Continue advances a range or rechecks a while condition.
 
 ## Values and evaluation
 
 | Type | Meaning and cost |
 | --- | --- |
 | `u64` | Unsigned 64-bit value. Decimal literals range from 0 to 18446744073709551615. Leading zeros still mean decimal. Addition, subtraction and multiplication wrap modulo 2⁶⁴. Division truncates and remainder is nonnegative. Zero divisor fails with R102 |
+| `i64` | Signed 64-bit integer from −9223372036854775808 through 9223372036854775807. Arithmetic and negation are checked. Division truncates toward zero. Remainder follows the dividend sign. Division and remainder by zero fail with R102. Both operations on the minimum value and −1 fail with R110 |
 | `bool` | Exactly `true` or `false`. Conditions require bool. Stored using C11 bool |
 | `str` | Read-only NUL-terminated bytes. A value copies one pointer to a literal or process argument with process lifetime. Equality compares bytes. String length scans up to the terminator |
 
-String literals use double quotes and support `\n`, `\r`, `\t`, `\"` and `\\`. No implicit conversions, string interpolation, unary minus or string concatenation. A negative mathematical result in unsigned subtraction wraps. Use `if x >= y` to guard an unsigned subtraction when underflow is unwanted.
+Write `42i64` for positive signed values and `-42` or `-42i64` for negative ones. A bare positive literal is always u64, even in a typed binding. Use `to_i64` and `to_u64` for explicit checked conversions. Unary minus accepts i64 expressions. Signed overflow stops with R110 in every build profile. GCC and Clang use checked arithmetic intrinsics. Defining RJ_PORTABLE_MATH when compiling emitted C selects portable range checks.
 
-Expressions evaluate operands and arguments left to right. Parentheses group expressions. Binary operators associate left. From highest precedence to lowest, use calls and indexing, prefix `!`, then the following groups.
+String literals use double quotes and support `\n`, `\r`, `\t`, `\"` and `\\`. No implicit conversions, string interpolation or string concatenation. A negative mathematical result in unsigned subtraction wraps. Use `if x >= y` to guard an unsigned subtraction when underflow is unwanted.
+
+Expressions evaluate operands and arguments left to right. Parentheses group expressions. Binary operators associate left. From highest precedence to lowest, use calls and indexing, prefix `!` and `-`, then the following groups.
 
 | Operators | Inputs | Result |
 | --- | --- | --- |
-| `*` `/` `%` | u64, u64 | u64 |
-| `+` `-` | u64, u64 | u64 |
-| `<` `<=` `>` `>=` | u64, u64 | bool |
+| `*` `/` `%` | Matching integers | Same type |
+| `+` `-` | Matching integers | Same type |
+| `<` `<=` `>` `>=` | Matching integers | bool |
 | `==` `!=` | Matching scalar types | bool |
 | `&&` | bool, bool | bool, skip right if left is false |
 | `\|\|` | bool, bool | bool, skip right if left is true |
@@ -61,9 +90,11 @@ fn main() {
 }
 ```
 
-A buffer holds a positive literal number of u64 values. Each execution of its declaration initializes all elements to zero, with linear cost in capacity. The storage requirement is eight bytes per element before optimization and alignment. The index is u64, checked before reading or evaluating the value to store. Element 0 is first. Index at or above the length stops with R101. Whole buffers cannot be copied, returned, passed or sent. A buffer in a handler is local to that invocation.
+A buffer holds a positive literal number of u64 values. Each execution of its declaration initializes all elements to zero, with linear cost in capacity. The storage requirement is eight bytes per element before optimization and alignment. The index is u64, checked before reading or evaluating the value to store. Element 0 is first. Index at or above the length stops with R101. Whole buffers cannot be copied, returned, passed to user-defined functions or sent. A buffer in a handler is local to that invocation.
 
-The compiler limits a function or handler to 4,096 declared buffer elements in total and rejects call chains exceeding 64 functions. It does not estimate whole-program stack use. Scalar locals, C temporaries, nested calls and ABI alignment add space. The parser limits input to 8 MiB, 250,000 tokens, 48 nested control blocks and expression nesting of 64. Split very long expressions into named bindings.
+Use `bytes chunk[16384];` for a zeroed array of 16,384 single bytes. Reading an element produces a u64. Storing a value above 255 fails with R106. `len(chunk)` gives the capacity. Keep the count returned by `read_into` and use only that prefix. Remaining bytes keep their previous values. The [block copy example](../examples/block_copy.rj) handles the final partial block.
+
+The compiler limits a function or handler to 32,768 declared buffer bytes in total and rejects call chains exceeding 64 functions. Use `check --resources` to inspect the conservative buffer bound across calls. This excludes other stack use. Scalar locals, C temporaries, nested calls and ABI alignment add space. The parser limits input to 8 MiB, 250,000 tokens, 48 nested control blocks and expression nesting of 64. Split very long expressions into named bindings.
 
 ## Builtins
 
@@ -71,17 +102,22 @@ These functions are available without imports. The compiler emits helper code on
 
 | Call | Result | Behavior |
 | --- | --- | --- |
-| `print(x)` | void | Print decimal u64, lowercase bool or string bytes and a newline |
+| `print(x)` | void | Print decimal u64 or i64, lowercase bool or string bytes and a newline |
 | `write(x)` | void | Same conversion without the newline |
 | `read_byte()` | u64 | Blocking read from stdin. Returns 0–255 or 256 at EOF. R109 on a read error |
 | `write_byte(b)` | void | Write one u64 as a byte to stdout. R106 if above 255 |
+| `read_into(chunk)` | u64 | Read stdin into a bytes buffer. May block until the buffer fills or EOF. Zero means EOF. R109 on a read error |
+| `write_from(chunk, n)` | void | Write exactly the first n bytes to stdout. Requires a u64 count within capacity. R101 if too large, R104 on a short write |
 | `argc()` | u64 | Number of program arguments, excluding the executable |
 | `arg(i)` | str | Zero-based argument or empty string if missing. Check argc to distinguish an empty argument |
 | `parse_u64(s)` | u64 | Linear decimal conversion, nonempty ASCII digits only. R108 on overflow or invalid input |
+| `parse_i64(s)` | i64 | Optional ASCII minus and one or more decimal digits. R108 on overflow or invalid input |
+| `to_i64(n)` | i64 | Convert a u64. R110 if the value exceeds the largest signed integer |
+| `to_u64(n)` | u64 | Convert an i64. R110 on a negative value |
 | `len(s)` | u64 | Length of a string in bytes, excluding its terminator |
 | `len(buffer)` | u64 | Constant capacity in elements |
 | `assert(test)` | void | Require bool. R105 on false, including optimized builds |
 
-Output functions check reported stream failures and flush stdout at normal exit. R104 indicates a write or flush error. A host signal such as SIGPIPE can terminate the process first. On Windows, using a byte builtin requests binary mode for that stream for the whole program. Text-only output follows native newline conventions. Command-line strings use the host narrow-character encoding.
+On Linux, single-byte I/O uses unlocked C stream operations under the single-threaded execution model. Block I/O uses fread and fwrite. Output functions check reported stream failures and flush stdout at normal exit. R104 indicates a write or flush error. A host signal such as SIGPIPE can terminate the process first. On Windows, using a byte builtin requests binary mode for that stream for the whole program. Text-only output follows native newline conventions. Command-line strings use the host narrow-character encoding.
 
 See [Agents](agents.md) for all six messaging and scheduling operations. See [the CLI](cli.md) for diagnostics, output paths and return codes.
