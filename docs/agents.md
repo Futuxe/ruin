@@ -1,0 +1,53 @@
+# Cooperative agents
+
+Use agents when named state and explicit delivery order make a pipeline easier to reason about. For independent arithmetic, an ordinary loop avoids enqueue and dispatch work. A program with no agent declarations emits no message queues, scheduling functions or thread creation.
+
+```rj
+agent countdown(n: u64) capacity 1 {
+    state turns = 0;
+    turns = turns + 1;
+    print(n);
+    if n > 1 {
+        send(countdown, n - 1);
+    }
+}
+
+fn main() {
+    send(countdown, 3);
+    if !drain(2) {
+        print("one turn left");
+        assert(step());
+    }
+    assert(pending(countdown) == 0);
+}
+```
+
+This prints 3, 2, the message and 1 on separate lines. Each agent declaration names a single static mailbox and a handler with one immutable scalar message parameter. Place any `state name: type = literal;` declarations first. The type can be inferred. Each state value is private, mutable and initialized once. Regular bindings and local buffers start fresh per turn. Messages copy a u64, bool or immutable string pointer. No agent handles escape at runtime. Targets are resolved by name at compile time.
+
+## API and costs
+
+| Call | Allowed in | Result and cost |
+| --- | --- | --- |
+| `send(agent, value)` | main or handler | Enqueue in O(1). R107 when full |
+| `try_send(agent, value)` | main or handler | O(1) bool. False leaves a full mailbox unchanged. The value expression is still evaluated |
+| `pending(agent)` | main | O(1) u64 count for this mailbox |
+| `step()` | main | False when idle. Otherwise dispatch exactly one turn and return true. O(1) scheduling plus handler work |
+| `drain(limit)` | main | Run at most this many turns across all agents. True if idle afterward. Zero checks readiness only. Cost is proportional to turns plus handler work |
+| `discard(agent)` | main | Explicitly drop queued messages, preserving private state. O(number of agents) worst case to compact the ready queue |
+
+Ordinary functions cannot use the scheduling or messaging API. They can still be called from a handler for computation or I/O.
+
+## Order and failure
+
+1. A send to an empty mailbox adds its agent to the end of the ready queue. Further sends append to its FIFO without adding duplicate ready entries.
+2. A step takes the first ready agent and pops its oldest message. If there is a backlog, the agent goes to the back of the ready queue before its handler starts.
+3. The handler runs synchronously. Its sends follow the same rule, including sends to itself. Popping first lets a capacity-one agent schedule its own next turn.
+4. An early handler return ends only that turn. A return from main checks for outstanding messages and fails with R103 if any remain. Call drain or discard explicitly.
+
+A handler that blocks or loops forever stops all delivery. A turn budget cannot preempt it. There are no concurrent writes, retries, restarts or rollback. Assertions, bounds errors, queue overflow and other runtime traps stop the process with status 4. Previous output or other effects may already be visible. Use try_send, finite drain limits and a deliberate response to backpressure when accepting unpredictable input.
+
+## Storage
+
+For each mailbox the generated C contains two unsigned counters and a static array of capacity times the C element size, subject to alignment. State uses static storage as well. Total mailbox capacity is limited to 1,048,576 positive scalar slots across agents. Multiple agents share a circular ready queue containing one unsigned index per agent and two counters. With one agent only its mailbox counters are needed. No per-message allocation, scheduler thread or hardware parallelism.
+
+Run `ruin build examples/agents.rj --emit-c` to inspect the two-stage [example](../examples/agents.rj). Compare it with `ruin build examples/hello.rj --emit-c`.

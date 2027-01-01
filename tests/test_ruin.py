@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import random
+import re
 import subprocess
 import tempfile
 import unittest
@@ -48,6 +49,18 @@ class Ruin(unittest.TestCase):
         self.assertGreater(error["line"], 0)
         self.assertGreater(error["column"], 0)
         return error
+
+    def test_documented_programs(self):
+        pages = [ROOT / "README.md", *(ROOT / "docs").glob("*.md")]
+        seen = 0
+        for page in pages:
+            programs = re.findall(r"```rj\n(.*?)```", page.read_text(encoding="utf-8"), re.S)
+            for i, program in enumerate(programs):
+                with self.subTest(page=page.name, index=i):
+                    self.cli("fmt", "--check", self.put(program))
+                    self.cli("run", self.file)
+                    seen += 1
+        self.assertGreaterEqual(seen, 5)
 
     def test_examples(self):
         cases = {"hello": "Hello, Ruin!", "agents": "24\n42", "squares": "49",
