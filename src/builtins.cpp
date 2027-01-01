@@ -58,6 +58,7 @@ Value Lower::call(const Node &n) {
             if (b.count) return {Type::number, "UINT64_C(" + to_string(b.count) + ")"};
         }
         auto s = expect(a[0], Type::str);
+        uses.insert("strings");
         return temp(Type::number, "(uint64_t)strlen(" + s + ")");
     }
     if (name == "read_byte") {

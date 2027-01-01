@@ -39,9 +39,7 @@ struct Temporary {
         for (int i = 0; i < 10; ++i) {
             path = base / ("ruin-" + to_string(random()) + "-" + to_string(random()));
             if (fs::create_directory(path)) {
-#ifndef _WIN32
-                fs::permissions(path, fs::perms::owner_all);
-#endif
+                restrict_temp(path);
                 return;
             }
         }
@@ -138,11 +136,10 @@ static int driver(const Options &o) {
     write(cfile, code);
     if (!o.emit) {
         auto log = temp.path / "errors.txt";
-        const char *cc = std::getenv("CC");
-        string backend = cc && *cc ? cc : "cc";
-        if (launch({backend, "-std=c11", o.size ? "-Os" : "-O2",
-                    cfile.string(), "-o", bin.string()}, log))
-            throw Error{{}, "E002", backend + " failed: " + read(log), 3};
+        auto args = backend_args(o.size);
+        args.insert(args.end(), {cfile.string(), "-o", bin.string()});
+        if (launch(args, log))
+            throw Error{{}, "E002", args[0] + " failed: " + read(log), 3};
     }
     if (run) {
         vector<string> args{bin.string()};

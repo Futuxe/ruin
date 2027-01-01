@@ -4,12 +4,11 @@ namespace rj {
 string runtime(const string &file, bool machine, const std::set<string> &uses) {
     string c = R"C(#include <stdint.h>
 #include <stdbool.h>
-#include <inttypes.h>
-#include <string.h>
-#include <stdio.h>
-#include <stdlib.h>
-
 )C";
+    if (uses.count("output")) c += "#include <inttypes.h>\n";
+    if (uses.count("strings")) c += "#include <string.h>\n";
+    if (uses.count("error")) c += "#include <stdio.h>\n#include <stdlib.h>\n";
+    c += "\n";
     if (uses.count("args")) c += "static int rj_argc;\nstatic char **rj_argv;\n";
     if (uses.count("error")) {
         c += "static _Noreturn void rj_error(int l, int col, const char *id, const char *msg) {\n";

@@ -1,0 +1,18 @@
+agent fold(n: u64) capacity 64 {
+    state sum = 1;
+    sum = sum * 1664525 + n;
+    if n == 0 {
+        print(sum);
+    }
+}
+
+fn main() {
+    var n = parse_u64(arg(0));
+    while n > 0 {
+        n = n - 1;
+        send(fold, n);
+        if n % 64 == 0 {
+            assert(drain(64));
+        }
+    }
+}

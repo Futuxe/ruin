@@ -108,8 +108,10 @@ Value Lower::expr(const Node &n) {
     if (op == "==" || op == "!=") {
         auto left = expr(lhs);
         auto right = expect(rhs, left.type);
-        if (left.type == Type::str)
+        if (left.type == Type::str) {
+            uses.insert("strings");
             return temp(Type::boolean, "strcmp(" + left.code + ", " + right + ") " + op + " 0");
+        }
         return temp(Type::boolean, left.code + " " + op + " " + right);
     }
     auto left = expect(lhs, Type::number);

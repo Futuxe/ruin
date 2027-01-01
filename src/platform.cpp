@@ -1,6 +1,7 @@
 #include "ruin.hpp"
 #include <cerrno>
 #include <cstring>
+#include <cstdlib>
 
 #ifdef _WIN32
 #include <process.h>
@@ -16,6 +17,32 @@ extern char **environ;
 #endif
 
 namespace rj {
+vector<string> backend_args(bool size) {
+    const char *cc = std::getenv("CC");
+#ifdef _WIN32
+    const char *fallback = "gcc";
+#else
+    const char *fallback = "cc";
+#endif
+    vector<string> args{cc && *cc ? cc : fallback, "-std=c11", size ? "-Os" : "-O2"};
+    if (size) {
+#if defined(__APPLE__)
+        args.push_back("-Wl,-x");
+#elif defined(_WIN32) || defined(__linux__)
+        args.push_back("-s");
+#endif
+    }
+    return args;
+}
+
+void restrict_temp(const fs::path &path) {
+#ifndef _WIN32
+    fs::permissions(path, fs::perms::owner_all);
+#else
+    (void)path;
+#endif
+}
+
 #ifdef _WIN32
 string suffix() { return ".exe"; }
 

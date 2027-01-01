@@ -29,4 +29,6 @@ string json(const string &value);
 string compile(const vector<Token> &tokens, const string &file, bool machine);
 int launch(const vector<string> &args, const fs::path &log = {});
 string suffix();
+vector<string> backend_args(bool size);
+void restrict_temp(const fs::path &path);
 }

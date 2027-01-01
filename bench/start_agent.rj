@@ -1,0 +1,8 @@
+agent check_count(n: u64) capacity 1 {
+    assert(n == 0);
+}
+
+fn main() {
+    send(check_count, argc());
+    assert(drain(1));
+}

@@ -21,6 +21,9 @@ jobs:
         with:
           persist-credentials: false
       - run: make -j2 test
+      - name: Check benchmark outputs with a partial final batch
+        if: runner.os == 'Linux'
+        run: python3 bench/measure.py --count 65537 --repeats 1
 
   windows:
     runs-on: windows-latest
