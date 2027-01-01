@@ -1,6 +1,6 @@
-# Ruin 0.2.0
+# Ruin 0.3.0
 
-Ruin is an experimental, statically typed language for small native programs. Put a program in a `.rj` file, check it locally, then compile it with a C11 toolchain. The executable runs without Ruin installed.
+Ruin is an experimental, statically typed language for native programs with optional C library integration. Put a program in a `.rj` file, check it locally, then compile it with a C11 toolchain. The executable runs without Ruin installed.
 
 ```rj
 fn main() {
@@ -35,7 +35,27 @@ Expect `Hello, Ruin!`, then `12`, then two lines containing `24` and `42`. Use a
 
 Launch the resulting binary directly. The `run` command rebuilds on every invocation. Rebuild existing apps to pick up compiler improvements. The [measurements](bench/performance.md) cover standalone executables, including CPU time and peak resident memory.
 
-## What's new
+## Native apps
+
+| App | What runs | Try it |
+| --- | --- | --- |
+| [Relay](apps/relay/main.rj) | Local channels, posting, search and persistent SQLite history. Choose the light X11 window or GTK | `python3 apps/build.py relay-light` |
+| [Tempo](apps/player/main.rj) | Local audio files, playlist navigation, pause, volume and automatic track changes with GStreamer | `python3 apps/build.py player` |
+| [Fetch](apps/fetch/main.rj) | Bounded HTTP and HTTPS GET with libcurl | `python3 apps/build.py fetch` |
+
+See the [app build guide](apps/README.md) for optional Linux packages, NixOS commands, controls and tests. The apps put policy in Ruin and platform calls in explicit C adapters. They use shared system libraries. None of these libraries are required for ordinary programs.
+
+Read the [desktop and scan measurements](bench/desktop.md) for startup, CPU, peak memory, binary sizes and tradeoffs. The older [Rust, Blood and C comparison](bench/performance.md) covers two arithmetic workloads.
+
+## What's new in 0.3
+
+- Call trusted C11 libraries through [typed declarations](docs/native.md). Unused declarations need no adapter.
+- Borrow mutable arrays in Ruin functions without copying their contents. Use bounded byte search, fill, string insertion and overlapping copies.
+- In `--speed` builds, short range loops can check array lengths once and run a simpler loop. The fallback keeps per-access checks when a range might be too long.
+- Use `fail("message");` for application errors. Human and JSON diagnostics share a source location and status 4.
+- When upgrading, rename identifiers that collide with the new `extern` keyword or new [builtin names](docs/language.md#builtins).
+
+## Introduced in 0.2
 
 - Put shared functions and agents in [local modules](examples/lib/temperature.rj). The [temperature converter](examples/temperatures.rj) uses signed arithmetic, a range loop and an agent to process readings.
 - Use `bytes` for compact binary data and [block I/O](examples/block_copy.rj). The compiler checks lengths and values.
@@ -100,8 +120,8 @@ For PowerShell include your installation's `ucrt64\bin` and the directory contai
 | Understand the design and Blood comparison | [Design](docs/design.md) |
 | Reproduce measurements and check regressions | [Benchmarks](bench/README.md) |
 
-## Scope of 0.2
+## Scope of 0.3
 
-This is a small compiler with local imports, signed and unsigned 64-bit integers, booleans, immutable strings, fixed local buffers and optional cooperative agents. It has no user heap, package manager, networking, floating point, recursion or parallel execution. Input and output use the host C library. Checks cover type errors, array bounds, invalid integer parsing and several resource limits. Programs can still block, exhaust the host stack or loop forever. Run trusted code only.
+This is a small compiler with local imports, signed and unsigned 64-bit integers, booleans, immutable strings, fixed local buffers and optional cooperative agents. The core has no user heap, package manager, floating point, recursion or parallel execution. Native libraries can allocate, block, use threads or perform network I/O. Their costs and safety depend on the adapter. Input and output use the host C library. Checks cover type errors, array bounds, invalid integer parsing and several resource limits. Programs can still block, exhaust the host stack or loop forever. Run trusted code only.
 
-Use `make test` for the public CLI and runtime suite. The [CI workflow](.github/workflows/test.yml) covers GCC and Clang on Linux, Apple Clang on macOS and MinGW-w64 on Windows. The next priorities are target-specific stack accounting, structured messages and profiling larger real applications.
+Use `make test` for the public CLI and runtime suite. The [CI workflow](.github/workflows/test.yml) covers GCC and Clang on Linux, Apple Clang on macOS and MinGW-w64 on Windows. The [app workflow](.github/workflows/apps.yml) runs Linux GUI and loopback tests. Next priorities include structured data, asynchronous I/O, platform packaging and larger application workloads.

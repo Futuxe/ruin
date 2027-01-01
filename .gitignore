@@ -3,3 +3,7 @@
 /build/
 *.o
 __pycache__/
+/relay.db
+/relay.db-journal
+/relay.db-shm
+/relay.db-wal

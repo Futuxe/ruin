@@ -1,6 +1,6 @@
 # Command-line reference
 
-The interface below is for Ruin 0.2. Supply one entry path with the case-sensitive `.rj` extension. Options follow the subcommand and may appear on either side of the file. Paths starting with a dash need a directory prefix such as `./`.
+The interface below is for Ruin 0.3. Supply one entry path with the case-sensitive `.rj` extension. Options follow the subcommand and may appear on either side of the file. Paths starting with a dash need a directory prefix such as `./`.
 
 | Invocation | Behavior |
 | --- | --- |
@@ -12,6 +12,10 @@ The interface below is for Ruin 0.2. Supply one entry path with the case-sensiti
 | `ruin fmt FILE.rj [--check or --write] [--json]` | Parse only the specified file and print canonical formatting by default. Check for differences or explicitly replace the source. Semantic errors can still be formatted |
 
 The default is `-O2`. Select `--speed` for `-O3` plus [loop and decimal optimizations](design.md#native-code-optimizations) or `--size` for `-Os`. To inspect optimized C without invoking a backend, use `build --speed --emit-c`. The size flag requires a native build. The size profile also removes symbols with `-s` on Linux and Windows or `-Wl,-x` on macOS. All use `-std=c11`. Build uses a temporary sibling directory and publishes only after a successful link. Existing files require `--force`. Publishing without replacement needs hard-link support. The driver rejects .rj output paths, symlink destinations and writes over the input. Use a private, trusted build location. Programs built with `run` need an executable temporary filesystem.
+
+### Optional native integration
+
+Both build and run accept repeated `--native FILE.c`, `--include DIR`, `--lib-dir DIR` and `--link NAME`. Use a bare library name such as `sqlite3`. These flags are incompatible with `--emit-c`. A reachable external requires at least one explicit adapter during native compilation. Check, fmt and C emission never require the adapter or third-party headers. See [the C interface](native.md).
 
 ## Inspect or limit storage
 
@@ -28,7 +32,7 @@ The check prints a single JSON record to stdout on success.
 
 The report counts files, declarations, reachable declarations including agents, referenced agents and reserved message slots. The `payload_bytes` field estimates [mailbox array storage](agents.md#storage) at the host pointer width, excluding counters, alignment and state. The `buffer_bytes` field sums declared local storage within each function and takes the largest sum on any reachable chain of calls. While an agent is running, main's own buffers are counted too. Sibling calls use the larger bound. Mutually exclusive local buffers count together. Unused functions are checked but excluded from this total.
 
-Set `--max-buffer-bytes N` on check, build or run to reject a higher bound with E330 before invoking the backend. The limit includes u64 and byte buffers. It excludes mailbox payloads, private state, scalar locals, ABI costs, runtime helpers and library storage. This cannot guarantee that the host stack or total RAM is sufficient.
+Set `--max-buffer-bytes N` on check, build or run to reject a higher bound with E330 before invoking the backend. The limit includes u64 and byte buffers. It excludes mailbox payloads, private state, scalar locals, ABI costs, runtime helpers, external functions and library storage. Passing an array does not add its contents to the bound a second time. This cannot guarantee that the host stack or total RAM is sufficient.
 
 ## Errors and automation
 

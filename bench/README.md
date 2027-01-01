@@ -1,6 +1,6 @@
 # Reproducing Ruin measurements
 
-See [Ruin 0.2 performance](performance.md) for updated measurements, Rust and Blood controls and the paired release comparison. The tables below preserve the original 0.1 baseline.
+For 0.3, start with the [desktop and scan benchmarks](desktop.md). See [Ruin 0.2 performance](performance.md) for updated measurements, Rust and Blood controls and the paired release comparison. The tables below preserve the original 0.1 baseline.
 
 From the repository root, build once with `make -j2`. Python 3.9+ uses only its standard library. CC identifies the compiler used for Ruin and C. Run on a quiet machine with the same compiler, OS and power settings for both revisions.
 

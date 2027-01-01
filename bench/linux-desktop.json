@@ -1,0 +1,124 @@
+{
+  "commit": "9b858211f5721089f1edcee44d3f6e426d9ea908",
+  "run": "https://github.com/Futuxe/ruin/actions/runs/53180895855",
+  "cc": "gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+  "flags": [
+    "-std=c11",
+    "-O3"
+  ],
+  "results": [
+    {
+      "cpu": "Intel(R) Xeon(R) 6975P-C",
+      "platform": "Linux-7.0.0-1018-aws-x86_64-with-glibc2.39",
+      "binary_bytes": 32408,
+      "name": "relay",
+      "xft": "2.3.6",
+      "gtk": "3.24.41",
+      "sqlite": "3.45.1",
+      "clock_ticks": 100,
+      "interaction": {
+        "visible_ms": 516.58,
+        "idle_ms": 0,
+        "idle_window_ms": 2000.37,
+        "peak_kib": 79704
+      },
+      "samples": [
+        {
+          "visible_ms": 71.95,
+          "idle_ms": 0,
+          "idle_window_ms": 2000.33,
+          "peak_kib": 80452
+        },
+        {
+          "visible_ms": 74.2,
+          "idle_ms": 0,
+          "idle_window_ms": 2000.33,
+          "peak_kib": 80560
+        },
+        {
+          "visible_ms": 73.54,
+          "idle_ms": 10,
+          "idle_window_ms": 2000.3,
+          "peak_kib": 80464
+        },
+        {
+          "visible_ms": 73.88,
+          "idle_ms": 0,
+          "idle_window_ms": 2000.34,
+          "peak_kib": 80404
+        },
+        {
+          "visible_ms": 72.51,
+          "idle_ms": 0,
+          "idle_window_ms": 2000.37,
+          "peak_kib": 80292
+        }
+      ],
+      "medians": {
+        "visible_ms": 73.54,
+        "idle_ms": 0,
+        "idle_window_ms": 2000.33,
+        "peak_kib": 80452
+      }
+    },
+    {
+      "cpu": "Intel(R) Xeon(R) 6975P-C",
+      "platform": "Linux-7.0.0-1018-aws-x86_64-with-glibc2.39",
+      "binary_bytes": 36696,
+      "name": "relay-light",
+      "xft": "2.3.6",
+      "gtk": "3.24.41",
+      "sqlite": "3.45.1",
+      "clock_ticks": 100,
+      "interaction": {
+        "visible_ms": 75.02,
+        "idle_ms": 0,
+        "idle_window_ms": 2000.29,
+        "peak_kib": 8596
+      },
+      "samples": [
+        {
+          "visible_ms": 33.05,
+          "idle_ms": 0,
+          "idle_window_ms": 2000.32,
+          "peak_kib": 8528
+        },
+        {
+          "visible_ms": 34.41,
+          "idle_ms": 0,
+          "idle_window_ms": 2000.32,
+          "peak_kib": 8604
+        },
+        {
+          "visible_ms": 34.89,
+          "idle_ms": 0,
+          "idle_window_ms": 2000.33,
+          "peak_kib": 8452
+        },
+        {
+          "visible_ms": 34.23,
+          "idle_ms": 0,
+          "idle_window_ms": 2000.37,
+          "peak_kib": 8456
+        },
+        {
+          "visible_ms": 34.43,
+          "idle_ms": 0,
+          "idle_window_ms": 2000.33,
+          "peak_kib": 8432
+        }
+      ],
+      "medians": {
+        "visible_ms": 34.41,
+        "idle_ms": 0,
+        "idle_window_ms": 2000.33,
+        "peak_kib": 8456
+      }
+    }
+  ],
+  "player": {
+    "bytes": 27056,
+    "peak_kib": 83864,
+    "paused_cpu_ms": 0
+  }
+}

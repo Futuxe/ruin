@@ -1,4 +1,4 @@
-# Ruin 0.2 language and standard library
+# Ruin 0.3 language and standard library
 
 Each UTF-8 file with a `.rj` suffix contains declarations in any order. Exactly one entry point must be `fn main() { ... }`. Write ASCII names matching `[A-Za-z_][A-Za-z_0-9]*`. Names are case-sensitive. Use LF or CRLF, no byte order mark and no NUL bytes. A double slash starts a line comment. Whitespace separates tokens. Statements have a semicolon except after a block.
 
@@ -30,10 +30,10 @@ fn main() {
 }
 ```
 
-- Arguments are immutable values. A function without a result type can end naturally or use `return;`. A typed function must return a matching value on all paths. The checker conservatively assumes a loop can execute zero times.
+- Scalar arguments are immutable values. Array arguments borrow mutable storage. A function without a result type can end naturally or use `return;`. Every path in a typed function must return a matching value or terminate with fail. The checker conservatively assumes a loop can execute zero times.
 - Bind once with `let` and use `var` for reassignment. Both require an initializer. The optional annotation checks its type. Blocks have lexical scope. Redeclaring a visible binding is an error. Separate sibling blocks can reuse names.
 - Calls may refer forward. A call returning a value must use that value. A call with no result is a statement. Direct and mutual recursion are rejected. Only the runtime can call main. Functions and agents share one declaration namespace with builtins.
-- Keywords are `import`, `for`, `in`, `break`, `continue`, `bytes`, `i64`, `fn`, `agent`, `state`, `capacity`, `let`, `var`, `buffer`, `if`, `else`, `while`, `return`, `true`, `false`, `u64`, `bool` and `str`.
+- Keywords are `extern`, `import`, `for`, `in`, `break`, `continue`, `bytes`, `i64`, `fn`, `agent`, `state`, `capacity`, `let`, `var`, `buffer`, `if`, `else`, `while`, `return`, `true`, `false`, `u64`, `bool` and `str`.
 
 ## Ranges and loops
 
@@ -90,11 +90,32 @@ fn main() {
 }
 ```
 
-A buffer holds a positive literal number of u64 values. Each execution of its declaration initializes all elements to zero, with linear cost in capacity. The storage requirement is eight bytes per element before optimization and alignment. The index is u64, checked before reading or evaluating the value to store. Element 0 is first. Index at or above the length stops with R101. Whole buffers cannot be copied, returned, passed to user-defined functions or sent. A buffer in a handler is local to that invocation.
+A buffer holds a positive literal number of u64 values. Each execution of its declaration initializes all elements to zero, with linear cost in capacity. The storage requirement is eight bytes per element before optimization and alignment. The index is u64, checked before reading or evaluating the value to store. Element 0 is first. Index at or above the length stops with R101. An array cannot be assigned as a whole value, returned or sent to an agent. A buffer in a handler is local to that invocation.
 
 Use `bytes chunk[16384];` for a zeroed array of 16,384 single bytes. Reading an element produces a u64. Storing a value above 255 fails with R106. `len(chunk)` gives the capacity. Keep the count returned by `read_into` and use only that prefix. Remaining bytes keep their previous values. The [block copy example](../examples/block_copy.rj) handles the final partial block.
 
 The compiler limits a function or handler to 32,768 declared buffer bytes in total and rejects call chains exceeding 64 functions. Use `check --resources` to inspect the conservative buffer bound across calls. This excludes other stack use. Scalar locals, C temporaries, nested calls and ABI alignment add space. The parser limits input to 8 MiB, 250,000 tokens, 48 nested control blocks and expression nesting of 64. Split very long expressions into named bindings.
+
+### Array parameters
+
+```rj
+fn build_line(dst: bytes) -> u64 {
+    let n = put_str(dst, 0, "Ruin");
+    fill_bytes(dst, n, 2, 33);
+    return n + 2;
+}
+
+fn main() {
+    bytes line[16];
+    let n = build_line(line);
+    copy_bytes(line, n, line, 0, n);
+    write_from(line, n * 2);
+}
+```
+
+This writes `Ruin!!Ruin!!`. Pass a named array to a parameter of type `bytes` or `buffer`. The callee receives a mutable reference and its element count. It can forward that reference and modify elements. The owner retains storage. Two parameters can refer to the same array. Element reads used as arguments are evaluated in source order. The language has no operation to retain the reference beyond the call. For external functions see [the native interface](native.md).
+
+With `--speed`, short innermost unsigned range loops may branch once on the upper bound. When every directly indexed array covers that bound, the compiler removes redundant checks on the immutable index in that branch. Computed indices such as `i + 1` remain checked. The other branch preserves normal checks, including early exits and conditional accesses. This can trade executable size for throughput. See [range lowering](../src/range.cpp).
 
 ## Builtins
 
@@ -108,6 +129,11 @@ These functions are available without imports. The compiler emits helper code on
 | `write_byte(b)` | void | Write one u64 as a byte to stdout. R106 if above 255 |
 | `read_into(chunk)` | u64 | Read stdin into a bytes buffer. May block until the buffer fills or EOF. Zero means EOF. R109 on a read error |
 | `write_from(chunk, n)` | void | Write exactly the first n bytes to stdout. Requires a u64 count within capacity. R101 if too large, R104 on a short write |
+| `put_str(dst, offset, s)` | u64 | Copy string bytes without a terminator. Return the number written. Linear in string length |
+| `copy_bytes(dst, offset, src, first, n)` | void | Move n bytes starting at first into dst at offset. Overlap is supported. O(n) |
+| `fill_bytes(dst, offset, n, value)` | void | Set n bytes to value in 0–255. O(n) |
+| `find_byte(data, n, value)` | u64 | First matching offset within the initial n bytes, or n if absent. O(n) worst case |
+| `fail("message")` | never returns | Stop with R111, status 4 and the literal message on stderr. No dynamic message values |
 | `argc()` | u64 | Number of program arguments, excluding the executable |
 | `arg(i)` | str | Zero-based argument or empty string if missing. Check argc to distinguish an empty argument |
 | `parse_u64(s)` | u64 | Linear decimal conversion, nonempty ASCII digits only. R108 on overflow or invalid input |
@@ -117,6 +143,8 @@ These functions are available without imports. The compiler emits helper code on
 | `len(s)` | u64 | Length of a string in bytes, excluding its terminator |
 | `len(buffer)` | u64 | Constant capacity in elements |
 | `assert(test)` | void | Require bool. R105 on false, including optimized builds |
+
+Bulk byte functions require bytes arrays and u64 offsets, counts and values. Zero-length ranges can start at capacity. Invalid spans trap with R101 before mutation. Byte values above 255 trap with R106.
 
 On Linux, single-byte I/O uses unlocked C stream operations under the single-threaded execution model. Block I/O uses fread and fwrite. Output functions check reported stream failures and flush stdout at normal exit. R104 indicates a write or flush error. A host signal such as SIGPIPE can terminate the process first. On Windows, using a byte builtin requests binary mode for that stream for the whole program. Text-only output follows native newline conventions. Command-line strings use the host narrow-character encoding.
 
