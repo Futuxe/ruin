@@ -1,0 +1,5 @@
+/ruin
+/ruin.exe
+/build/
+*.o
+__pycache__/
