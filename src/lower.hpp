@@ -54,7 +54,7 @@ class Lower {
     Value list_call(const Node &n);
     Value field(const Node &n);
     void validate_type(const Type &type, const Token &where);
-    string records(const vector<Decl> &program, bool check);
+    string records(const Declarations &program, bool check);
     unsigned width(const Type &type) const;
     bool emitting = true, has_agents = false;
     const bool speed, pooled;
@@ -95,6 +95,6 @@ class Lower {
     void mark_reachable();
 public:
     Lower(bool optimize, bool reuse) : speed(optimize), pooled(reuse) {}
-    Compilation generate(const vector<Decl> &program, const vector<string> &files, bool machine, bool check);
+    Compilation generate(const Declarations &program, const vector<string> &files, bool machine, bool check);
 };
 }

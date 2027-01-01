@@ -9,9 +9,10 @@ void Lower::validate_type(const Type &type, const Token &where) {
         fail(where.at, "E333", "unknown struct '" + type.name + "'");
 }
 
-string Lower::records(const vector<Decl> &program, bool check) {
+string Lower::records(const Declarations &program, bool check) {
     string definitions;
-    for (const auto &d : program) {
+    for (auto *decl : program) {
+        const auto &d = *decl;
         validate_type(d.result, d.name);
         if (d.external && d.result == Type::record)
             fail(d.name.at, "E331", "native functions cannot return structs");

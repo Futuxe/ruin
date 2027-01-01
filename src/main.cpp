@@ -12,6 +12,7 @@ static constexpr const char *usage = R"(Ruin 0.5.0
   ruin fmt FILE.rj [--check | --write] [--json]
   ruin --help | --version
 check, build and run accept --max-buffer-bytes N and --max-list-bytes N.
+build --incremental --force accepts one build request per stdin line.
 build and run accept --reuse-workers for repeated parallel_map calls.
 Native builds accept repeated --native FILE.c, --include DIR, --lib-dir DIR and --link NAME.
 Diagnostics go to stderr. CC selects one C11 compiler executable.
@@ -43,7 +44,7 @@ struct Options {
     string cmd, file, output;
     vector<string> args, files, native, includes, libraries;
     bool reuse = false, machine = false, size = false, speed = false, emit = false, force = false;
-    bool check = false, replace = false, resources = false;
+    bool incremental = false, check = false, replace = false, resources = false;
     uint64_t budget = UINT64_MAX, list_budget = UINT64_MAX;
 };
 
@@ -100,6 +101,7 @@ static void parse_args(Options &o, int argc, char **argv) {
         else if (s == "--speed" && (o.cmd == "build" || o.cmd == "run")) o.speed = true;
         else if (s == "--check" && o.cmd == "fmt") o.check = true;
         else if (s == "--write" && o.cmd == "fmt") o.replace = true;
+        else if (s == "--incremental" && o.cmd == "build") o.incremental = true;
         else if (s == "--force" && o.cmd == "build") o.force = true;
         else if (s == "--emit-c" && o.cmd == "build") o.emit = true;
         else if (s == "-o" && o.cmd == "build") {
@@ -113,6 +115,8 @@ static void parse_args(Options &o, int argc, char **argv) {
     if (fs::path(o.file).extension() != ".rj") invalid("expected a .rj source path");
     if (o.check && o.replace) invalid("choose --check or --write");
     if (o.size && o.speed) invalid("choose --size or --speed");
+    if (o.incremental && (!o.force || o.emit || !o.native.empty() || !o.includes.empty() || !o.libraries.empty()))
+        invalid("--incremental requires --force and a build without --emit-c or native options");
     if (o.emit && (!o.native.empty() || !o.includes.empty() || !o.libraries.empty()))
         invalid("native adapter and library options require a native build");
     if (o.emit && o.size) invalid("--size applies only to native builds");
@@ -136,13 +140,27 @@ static void format_source(const Options &o, const string &source, Tokens tokens)
     }
 }
 
-static int driver(Options &o) {
+struct Session {
+    Project previous;
+    std::unique_ptr<Temporary> cache;
+    string code;
+    bool threaded = false;
+    struct Stats { size_t parsed = 0, reused = 0; bool backend = false; } stats;
+};
+
+static int driver(Options &o, Session *session = nullptr) {
     if (o.cmd == "fmt") {
         auto source = read_file(o.file);
         format_source(o, source, lex(source));
         return 0;
     }
-    auto program = load_program(o.file, o.files);
+    auto project = load_program(o.file, o.files, session ? &session->previous : nullptr);
+    if (session) {
+        session->stats.reused = project.reused;
+        session->stats.parsed = project.modules.size() - project.reused;
+        session->previous = std::move(project);
+    }
+    const auto &program = session ? session->previous.declarations : project.declarations;
     auto result = compile(program, o.files, o.machine, o.cmd == "check", o.speed, o.reuse);
     if (result.buffer_bytes > o.budget)
         fail({}, "E330", "declared buffer bound " + to_string(result.buffer_bytes) +
@@ -183,8 +201,11 @@ static int driver(Options &o) {
     Temporary temp(run ? fs::temp_directory_path() : output.parent_path());
     auto cfile = temp.path / "program.c";
     auto bin = temp.path / ("program" + suffix());
-    write(cfile, code);
-    if (!o.emit) {
+    bool hit = session && session->cache && session->threaded == result.threaded &&
+               session->code == code;
+    if (hit) fs::copy_file(session->cache->path / bin.filename(), bin);
+    else write(cfile, code);
+    if (!o.emit && !hit) {
         auto log = temp.path / "errors.txt";
         auto args = backend_args(o.size, o.speed);
 #ifndef _WIN32
@@ -204,8 +225,18 @@ static int driver(Options &o) {
         args.insert(args.end(), o.native.begin(), o.native.end());
         args.insert(args.end(), o.libraries.begin(), o.libraries.end());
         args.insert(args.end(), {"-o", bin.string()});
+        if (session) session->stats.backend = true;
         if (launch(args, log))
             throw Error{{}, "E002", args[0] + " failed: " + read_file(log), 3};
+        if (session) {
+            // Keep a separate copy. A user edit to the published binary must
+            // never change the artifact returned by a later cache hit.
+            auto next = std::make_unique<Temporary>(output.parent_path());
+            fs::copy_file(bin, next->path / bin.filename());
+            session->code = std::move(result.code);
+            session->threaded = result.threaded;
+            session->cache = std::move(next);
+        }
     }
     if (run) {
         vector<string> args{bin.string()};
@@ -231,6 +262,34 @@ static int diagnose(const Options &o, const Error &e) {
                   << ": error[" << e.code << "]: " << e.message << "\n";
     return e.status;
 }
+
+static int incremental(Options &o) {
+    Session session;
+    int status = 0;
+    // Bound the request buffer even for a malformed input stream.
+    while (std::cin.peek() != std::char_traits<char>::eof()) {
+        string line;
+        char c;
+        while (std::cin.get(c) && c != '\n')
+            if (line.size() < 7) line += c;
+        o.files.clear();
+        session.stats = {};
+        try {
+            if (line != "build" && line != "build\r") invalid("expected 'build' on stdin");
+            status = driver(o, &session);
+        } catch (const Error &e) {
+            status = diagnose(o, e);
+        } catch (const std::exception &e) {
+            status = diagnose(o, {{}, "E003", e.what(), 3});
+        }
+        std::cout << "{\"status\":" << status << ",\"parsed\":" << session.stats.parsed
+                  << ",\"reused\":" << session.stats.reused << ",\"backend\":"
+                  << (session.stats.backend ? "true" : "false") << "}\n" << std::flush;
+        if (!std::cout) throw std::runtime_error("cannot send build response");
+    }
+    if (std::cin.bad()) throw std::runtime_error("cannot read build requests");
+    return status;
+}
 }
 
 int main(int argc, char **argv) {
@@ -239,6 +298,7 @@ int main(int argc, char **argv) {
     rj::Options options;
     try {
         rj::parse_args(options, argc, argv);
+        if (options.incremental) return rj::incremental(options);
         return rj::driver(options);
     } catch (const rj::Error &e) {
         return rj::diagnose(options, e);

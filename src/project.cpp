@@ -17,10 +17,18 @@ string read_file(const fs::path &file) {
     return s;
 }
 
+struct Module {
+    string source;
+    size_t tokens = 0;
+    vector<Token> imports;
+    vector<Decl> declarations;
+};
+
 namespace {
 class Loader {
     vector<string> &files;
-    vector<Decl> program;
+    Project project;
+    const Project *previous;
     fs::path root, display_root;
     std::set<fs::path> active, complete;
     size_t bytes = 0, tokens = 0;
@@ -41,6 +49,32 @@ class Loader {
         return target;
     }
 
+    void check_tokens(Site from) const {
+        if (tokens > 250000) fail(from, "E214", "project exceeds 250000 tokens");
+    }
+
+    std::shared_ptr<const Module> read_module(const fs::path &path, size_t id, Site from) {
+        auto source = read_file(path);
+        bytes += source.size();
+        if (bytes > 8 * 1024 * 1024) fail(from, "E214", "project exceeds 8 MiB");
+        if (previous && id < previous->modules.size() &&
+            previous->modules[id]->source == source) {
+            auto module = previous->modules[id];
+            tokens += module->tokens;
+            check_tokens(from);
+            ++project.reused;
+            return module;
+        }
+        auto input = lex(source, id);
+        auto fresh = std::make_shared<Module>();
+        fresh->tokens = input.size() - 1;
+        tokens += fresh->tokens;
+        check_tokens(from);
+        fresh->declarations = parse(std::move(input), fresh->imports);
+        if (previous) fresh->source = std::move(source);
+        return fresh;
+    }
+
     void visit(const fs::path &path, Site from) {
         if (complete.count(path)) return;
         if (active.count(path))
@@ -49,20 +83,13 @@ class Loader {
             fail(from, "E214", "project exceeds 32 import levels or 256 files");
         size_t id = files.size();
         files.push_back(id ? (display_root / path.lexically_relative(root)).string() : path.string());
-        vector<Token> imports;
-        {
-            auto source = read_file(path);
-            bytes += source.size();
-            if (bytes > 8 * 1024 * 1024) fail(from, "E214", "project exceeds 8 MiB");
-            auto input = lex(source, id);
-            tokens += input.size() - 1;
-            if (tokens > 250000) fail(from, "E214", "project exceeds 250000 tokens");
-            auto decls = parse(std::move(input), imports);
-            for (auto &d : decls) {
-                if (id && d.main()) fail(d.name.at, "E215", "only the entry file can define main");
-                program.push_back(std::move(d));
-            }
+        auto module = read_module(path, id, from);
+        project.modules.push_back(module);
+        for (auto &d : module->declarations) {
+            if (id && d.main()) fail(d.name.at, "E215", "only the entry file can define main");
+            project.declarations.push_back(&d);
         }
+        const auto &imports = module->imports;
         auto key = path;
         if (!id && !imports.empty()) {
             key = fs::canonical(path);
@@ -76,15 +103,15 @@ class Loader {
     }
 
 public:
-    explicit Loader(vector<string> &paths) : files(paths) {}
-    vector<Decl> load(const string &entry) {
+    Loader(vector<string> &paths, const Project *prior) : files(paths), previous(prior) {}
+    Project load(const string &entry) {
         visit(entry, {});
-        return std::move(program);
+        return std::move(project);
     }
 };
 }
 
-vector<Decl> load_program(const string &entry, vector<string> &files) {
-    return Loader(files).load(entry);
+Project load_program(const string &entry, vector<string> &files, const Project *previous) {
+    return Loader(files, previous).load(entry);
 }
 }

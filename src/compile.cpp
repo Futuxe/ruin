@@ -352,7 +352,7 @@ void Lower::function(const Decl &d) {
     scopes.pop_back();
 }
 
-Compilation Lower::generate(const vector<Decl> &program, const vector<string> &files, bool machine, bool check) {
+Compilation Lower::generate(const Declarations &program, const vector<string> &files, bool machine, bool check) {
     machine_errors = machine;
     static const std::set<string> builtins = {
         "print", "write", "assert", "fail", "argc", "arg", "parse_u64", "parse_i64", "to_i64", "to_u64", "len", "read_byte", "write_byte", "read_into", "write_from",
@@ -362,7 +362,8 @@ Compilation Lower::generate(const vector<Decl> &program, const vector<string> &f
     };
     string prototypes;
     Compilation result;
-    for (auto &d : program) {
+    for (auto *decl : program) {
+        const auto &d = *decl;
         auto &t = d.name;
         if (builtins.count(t.text) || !names.emplace(t.text, &d).second)
             fail(t.at, "E315", "declaration name already used: " + t.text);
@@ -375,7 +376,8 @@ Compilation Lower::generate(const vector<Decl> &program, const vector<string> &f
         fail(main.name.at, "E317", "entry point must be fn main() without a result");
     mark_reachable();
     prototypes = records(program, check);
-    for (auto &d : program) {
+    for (auto *decl : program) {
+        const auto &d = *decl;
         if (d.record || !live.count(d.name.text)) continue;
         if (d.agent()) {
             if (d.capacity > 1048576 - result.message_slots)
@@ -389,7 +391,8 @@ Compilation Lower::generate(const vector<Decl> &program, const vector<string> &f
             if (d.external) result.native_prototypes += proto;
         }
     }
-    for (auto &d : program) {
+    for (auto *decl : program) {
+        const auto &d = *decl;
         if (d.record) continue;
         emitting = !check && live.count(d.name.text);
         if (emitting) function(d);
@@ -434,7 +437,7 @@ Compilation Lower::generate(const vector<Decl> &program, const vector<string> &f
     return result;
 }
 
-Compilation compile(const vector<Decl> &program, const vector<string> &files, bool machine, bool check, bool speed, bool reuse) {
+Compilation compile(const Declarations &program, const vector<string> &files, bool machine, bool check, bool speed, bool reuse) {
     return Lower(speed, reuse).generate(program, files, machine, check);
 }
 }
