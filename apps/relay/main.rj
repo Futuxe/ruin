@@ -75,13 +75,11 @@ fn main() {
     }
     if !initialize(path) {
         db_close();
-        print("Cannot open the Relay database. Choose a writable .db path.");
-        assert(false);
+        fail("Cannot open the Relay database. Choose a writable .db path.");
     }
     if !open_window("Relay") {
         db_close();
-        print("No graphical display available.");
-        assert(false);
+        fail("No graphical display available.");
     }
     for i in 0..3 {
         add_channel(channel(i), i);

@@ -7,6 +7,7 @@ import subprocess as sp
 
 ROOT = Path(__file__).resolve().parents[1]
 APPS = {
+    "fetch": (["http"], ["libcurl"]),
     "player": (["player"], ["gtk+-3.0", "gstreamer-1.0"]),
     "relay-light": (["x11", "sqlite"], ["x11", "xft", "sqlite3"]),
     "relay": (["window", "sqlite"], ["gtk+-3.0", "sqlite3"]),

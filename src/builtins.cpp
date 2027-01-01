@@ -43,6 +43,18 @@ Value Lower::call(const Node &n) {
         line("if (" + io + " < 0) " + trap(t, "R104", "stdout write failed"));
         return {Type::unit, ""};
     }
+    if (name == "fail") {
+        arity(n, 1);
+        if (a[0].op != Op::value || a[0].tok.kind != Kind::literal)
+            fail(a[0].tok.at, "E332", "fail expects a diagnostic string literal");
+        auto message = unquote(a[0].tok);
+        if (machine_errors) {
+            auto escaped = json(message);
+            message = escaped.substr(1, escaped.size() - 2);
+        }
+        line(trap(t, "R111", message));
+        return {Type::unit, ""};
+    }
     if (name == "assert") {
         arity(n, 1);
         auto ok = expect(a[0], Type::boolean);

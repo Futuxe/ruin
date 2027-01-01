@@ -22,7 +22,7 @@ string runtime(const vector<string> &files, bool machine, const std::set<string>
         for (size_t i = 0; i < files.size(); ++i)
             c += "#define RJ_FILE_" + to_string(i) + " " + cstr(machine ? json(files[i]) : files[i]) + "\n";
         c += "static _Noreturn void rj_error(const char *file, int l, int col, const char *id, const char *msg) {\n";
-        // Only fixed compiler-owned identifiers and messages reach %s.
+        // Sites and messages are constants. User diagnostics are escaped during lowering.
         if (machine)
             c += R"C(    fprintf(stderr, "{\"severity\":\"error\",\"file\":%s,\"line\":%d,\"column\":%d,\"code\":\"%s\",\"message\":\"%s\"}\n", )C";
         else

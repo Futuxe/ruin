@@ -32,6 +32,16 @@ class Lower {
     std::map<string, uint64_t> buffers;
     bool emitting = true, has_agents = false;
     const bool speed;
+    bool machine_errors = false;
+    // Keep locations of bounds checks while emitting one innermost range.
+    struct Range {
+        string index;
+        std::set<string> capacities;
+        vector<std::pair<size_t, size_t>> checks;
+        bool nested = false;
+    };
+    Range *range = nullptr;
+    void version_range(const Range &plan, size_t mark, const string &end);
     void accelerate(const Node &n, size_t mark, const string &first = {}, const string &end = {});
     const Decl *current = nullptr;
     string code;

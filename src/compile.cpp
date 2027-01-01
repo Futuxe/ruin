@@ -90,8 +90,13 @@ string Lower::element(const Node &n) {
     auto b = lookup(n.tok);
     if (b.count.empty()) fail(n.tok.at, "E305", "indexing requires a buffer");
     auto index = expect(n.args[0], Type::number);
+    auto mark = code.size();
     line("if (" + index + " >= " + b.count + ") " +
          trap(n.tok, "R101", "buffer index out of bounds"));
+    if (range && range->index == index) {
+        range->capacities.insert(b.count);
+        range->checks.emplace_back(mark, code.size());
+    }
     return b.value.code + "[" + index + "]";
 }
 
@@ -214,6 +219,7 @@ bool Lower::statements(const vector<Node> &block, bool scoped) {
         }
         case Op::discard:
             if (call(n).type != Type::unit) fail(t.at, "E310", "use this result in an expression or binding");
+            returned = t.text == "fail";
             break;
         case Op::result:
             if (current->result == Type::unit) {
@@ -257,6 +263,11 @@ bool Lower::statements(const vector<Node> &block, bool scoped) {
             scopes.emplace_back();
             bind(t, {{start.type, id}, false});
             size_t mark = code.size();
+            Range plan;
+            auto *outer = range;
+            if (outer) outer->nested = true;
+            plan.index = id;
+            range = speed && emitting && start.type == Type::number ? &plan : nullptr;
             line("for (" + ctype(start.type) + " " + id + " = " + first.code + "; " +
                  id + " < " + end.code + "; ++" + id + ") {");
             ++indent;
@@ -265,11 +276,14 @@ bool Lower::statements(const vector<Node> &block, bool scoped) {
             --loops;
             --indent;
             line("}");
-            accelerate(n, mark, first.code, end.code);
+            range = outer;
+            if (!plan.checks.empty()) version_range(plan, mark, end.code);
+            else accelerate(n, mark, first.code, end.code);
             scopes.pop_back();
             break;
         }
         case Op::loop: {
+            if (range) range->nested = true;
             // Keep simple conditions in the loop header. When the test needs
             // statements (calls, checks, short circuiting), run them on every
             // iteration, including after continue.
@@ -323,8 +337,9 @@ void Lower::function(const Decl &d) {
 }
 
 Compilation Lower::generate(const vector<Decl> &program, const vector<string> &files, bool machine, bool check) {
+    machine_errors = machine;
     static const std::set<string> builtins = {
-        "print", "write", "assert", "argc", "arg", "parse_u64", "parse_i64", "to_i64", "to_u64", "len", "read_byte", "write_byte", "read_into", "write_from",
+        "print", "write", "assert", "fail", "argc", "arg", "parse_u64", "parse_i64", "to_i64", "to_u64", "len", "read_byte", "write_byte", "read_into", "write_from",
         "copy_bytes", "fill_bytes", "put_str", "find_byte",
         "send", "try_send", "pending", "discard", "step", "drain"
     };

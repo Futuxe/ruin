@@ -1,0 +1,31 @@
+extern fn http_open() -> bool;
+extern fn http_get(url: str, body: bytes) -> i64;
+extern fn http_status() -> u64;
+extern fn http_close();
+
+fn main() {
+    if argc() != 1 {
+        fail("usage: fetch URL");
+    }
+    bytes body[32768];
+    if !http_open() {
+        fail("Could not initialize the HTTP client.");
+    }
+    let n = http_get(arg(0), body);
+    let code = http_status();
+    http_close();
+    if n < 0i64 {
+        if n == -2 {
+            fail("Response exceeds the 32768-byte limit.");
+        } else {
+            fail("Transfer failed. Check URL, certificate, network and timeout.");
+        }
+    }
+    if code >= 300 && code < 400 {
+        fail("Redirect blocked. Supply the intended destination directly.");
+    }
+    if code < 200 || code >= 400 {
+        fail("HTTP request failed. Check the URL and server status.");
+    }
+    write_from(body, to_u64(n));
+}

@@ -1,0 +1,14 @@
+fn main() {
+    bytes page[16384];
+    var lines = 0;
+    var n = read_into(page);
+    while n > 0 {
+        for i in 0..n {
+            if page[i] == 10 {
+                lines = lines + 1;
+            }
+        }
+        n = read_into(page);
+    }
+    print(lines);
+}

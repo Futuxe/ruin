@@ -128,6 +128,47 @@ class Ruin(unittest.TestCase):
                      ("--include", "missing"), ("--emit-c", "--link", "m")]:
             self.cli("build", self.file, *args, status=2)
 
+    def test_range_bounds_fast_path(self):
+        src = """fn walk(a:bytes,b:buffer,n:u64){
+            for i in 0..n { if i==3 {break;} b[i]=a[i]+i; }
+        }
+        fn main(){bytes a[4];buffer b[3];fill_bytes(a,0,4,50);
+            walk(a,b,3);print(b[2]);walk(a,b,100);print(b[2]);}"""
+        self.put(src)
+        code = self.cli("build", self.file, "--speed", "--emit-c").stdout
+        self.assertIn(b"<= n_a &&", code)
+        self.assertIn(b"<= n_b", code)
+        for opts in ([], ["--speed"]):
+            self.assertEqual(self.cli("run", self.file, *opts).stdout.splitlines(), [b"52", b"52"])
+
+    def test_oversize_range_preserves_effect_order(self):
+        src = """fn main(){bytes a[3];for i in 0..5{
+            write(i); if i==3 {continue;} write(a[i]);
+        }}"""
+        self.put(src)
+        for opts in ([], ["--speed"]):
+            result = self.cli("run", self.file, "--json", *opts, status=4)
+            self.assertEqual(result.stdout, b"00102034")
+            self.assertEqual(json.loads(result.stderr)["code"], "R101")
+        self.put("fn main(){bytes b[2];for i in 0..2{b[i]=b[i+1];}}")
+        self.assertIn(b"R101", self.cli("run", self.file, "--speed", status=4).stderr)
+
+    def test_nested_range_versioning(self):
+        src = """fn main(){buffer b[3];for i in 0..3{
+            for j in 0..3 {b[i]=b[j]+1;} write(b[i]);
+        }}"""
+        self.put(src)
+        self.assertEqual(self.cli("run", self.file, "--speed").stdout,
+                         self.cli("run", self.file).stdout)
+
+    def test_failure_messages(self):
+        src = r'fn main(){fail("failed \"test\" at 50%\nretry");}'
+        self.assertEqual(self.error(src, "R111", True)["message"], 'failed "test" at 50%\nretry')
+        self.assertEqual(self.cli("run", self.file, "--speed", status=4).stdout, b"")
+        self.error("fn main(){fail(arg(0));}", "E332")
+        self.error('fn main(){fail("stop");print(1);}', "E307")
+        self.cli("check", self.put('fn stop()->u64{fail("stop");}fn main(){}'))
+
     def test_examples(self):
         cases = {"hello": "Hello, Ruin!", "agents": "24\n42", "squares": "49",
                  "gcd": "usage: gcd NUMBER NUMBER", "copy": "", "block_copy": "",

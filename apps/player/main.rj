@@ -11,7 +11,9 @@ fn main() {
         print("usage: player AUDIO_FILE [MORE_FILES...]");
         return;
     }
-    assert(init_player());
+    if !init_player() {
+        fail("Cannot open the player. Check the display and GStreamer plugins.");
+    }
     var index = 0;
     var load = true;
     var playing = false;
