@@ -7,6 +7,7 @@ import subprocess as sp
 
 ROOT = Path(__file__).resolve().parents[1]
 APPS = {
+    "player": (["player"], ["gtk+-3.0", "gstreamer-1.0"]),
     "relay": (["window", "sqlite"], ["gtk+-3.0", "sqlite3"]),
 }
 

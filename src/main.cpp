@@ -160,15 +160,16 @@ static int driver(Options &o) {
 
     bool run = o.cmd == "run";
     fs::path output = o.output.empty() ? fs::path(o.file).stem().string() + suffix() : o.output;
-    if (!o.emit && !suffix().empty() && output.extension() != suffix()) output += suffix();
     if (!run) {
         output = fs::absolute(output);
-        if (output.extension() == ".rj" || fs::is_symlink(output) ||
-            (fs::exists(output) && (fs::equivalent(output, o.file) || !fs::is_regular_file(output))))
-            invalid("refusing to overwrite source, symlink or special file");
+        // Reject colliding user input even on targets that append .exe.
         for (auto &adapter : o.native)
             if (fs::exists(output) && fs::equivalent(output, adapter))
                 invalid("refusing to overwrite a native adapter");
+        if (!o.emit && !suffix().empty() && output.extension() != suffix()) output += suffix();
+        if (output.extension() == ".rj" || fs::is_symlink(output) ||
+            (fs::exists(output) && (fs::equivalent(output, o.file) || !fs::is_regular_file(output))))
+            invalid("refusing to overwrite source, symlink or special file");
         if (fs::exists(output) && !o.force)
             invalid("output exists, choose another -o path or use --force");
     }

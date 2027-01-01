@@ -1,0 +1,63 @@
+extern fn init_player() -> bool;
+extern fn change_track(path: str) -> bool;
+extern fn playback(playing: bool) -> bool;
+extern fn display(index: u64, total: u64, path: str, mode: str);
+extern fn player_event() -> u64;
+extern fn shutdown_player();
+
+fn main() {
+    let count = argc();
+    if count == 0 {
+        print("usage: player AUDIO_FILE [MORE_FILES...]");
+        return;
+    }
+    assert(init_player());
+    var index = 0;
+    var load = true;
+    var playing = false;
+    var failed = false;
+    while true {
+        if load {
+            playing = change_track(arg(index));
+            failed = !playing;
+            load = false;
+        }
+        var mode = "Paused";
+        if playing {
+            mode = "Playing";
+        }
+        if failed {
+            mode = "Cannot play";
+        }
+        display(index + 1, count, arg(index), mode);
+        let event = player_event();
+        if event == 0 {
+            break;
+        }
+        if event == 1 {
+            if failed {
+                load = true;
+            } else {
+                playing = !playing;
+                failed = !playback(playing);
+            }
+        }
+        if event == 2 {
+            index = (index + count - 1) % count;
+            load = true;
+        }
+        if event == 3 || event == 4 {
+            index = (index + 1) % count;
+            if event == 4 && index == 0 {
+                shutdown_player();
+                return;
+            }
+            load = true;
+        }
+        if event == 5 {
+            playing = false;
+            failed = true;
+        }
+    }
+    shutdown_player();
+}
