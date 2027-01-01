@@ -199,7 +199,7 @@ bool Lower::statements(const vector<Node> &block, bool scoped) {
             auto count = number(n.args[0].tok);
             bool bytes = n.annotation == Type::bytes;
             uint64_t width = bytes ? 1 : 8;
-            if (count > (32768 - local_bytes) / width)
+            if (count > (max_local_buffer_bytes - local_bytes) / width)
                 fail(t.at, "E308", "exceeds 32768 local buffer bytes per function");
             local_bytes += count * width;
             string id = "v_" + t.text;
@@ -286,7 +286,7 @@ bool Lower::statements(const vector<Node> &block, bool scoped) {
             --indent;
             line("}");
             range = outer;
-            if (!plan.checks.empty()) version_range(plan, mark, end.code);
+            if (!plan.checks.empty()) version_range(plan, n, mark, first.code, end.code);
             else accelerate(n, mark, first.code, end.code);
             scopes.pop_back();
             break;

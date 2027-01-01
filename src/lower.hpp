@@ -4,6 +4,7 @@
 #include <set>
 
 namespace rj {
+constexpr uint64_t max_local_buffer_bytes = 32768;
 struct Value { Type type; string code; };
 struct Binding {
     Value value;
@@ -60,7 +61,8 @@ class Lower {
         bool nested = false;
     };
     Range *range = nullptr;
-    void version_range(const Range &plan, size_t mark, const string &end);
+    bool count_bytes(const Node &loop, const string &first, const string &end);
+    void version_range(const Range &plan, const Node &loop, size_t mark, const string &first, const string &end);
     void accelerate(const Node &n, size_t mark, const string &first = {}, const string &end = {});
     const Decl *current = nullptr;
     string code;

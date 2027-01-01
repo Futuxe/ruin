@@ -128,6 +128,57 @@ class Ruin(unittest.TestCase):
                      ("--include", "missing"), ("--emit-c", "--link", "m")]:
             self.cli("build", self.file, *args, status=2)
 
+    def test_byte_count_oracle(self):
+        src = """fn tally(b:bytes,lo:u64,hi:u64,seed:u64){
+            var count=seed;
+            for i in lo..hi{if b[i]==00010{count=count+1;}}
+            print(count);
+            for j in lo..hi{if b[j]!=255{count=count+1;}}
+            print(count);
+        }
+        fn main(){bytes a[32768];let n=read_into(a);
+            tally(a,0,n,18446744073709551615);
+            tally(a,1,n,9);tally(a,32768,32768,7);
+            tally(a,18446744073709551615,2,11);
+        }"""
+        self.put(src)
+        code = self.cli("build", self.file, "--speed", "--emit-c").stdout
+        self.assertEqual(code.count(b"uint16_t rj_matches"), 2)
+        rng = random.Random(4421)
+        packets = [b"", b"\n", b"\n"*32768, b"\xff"*32768, bytes(range(256))*128]
+        packets += [bytes(rng.choice((0, 10, 100, 255)) for _ in range(n))
+                    for n in (7, 8, 15, 16, 17, 255, 1025, 32767)]
+        for opts in ([], ["--speed"]):
+            self.cli("build", self.file, *opts, "--force", "-o", "count")
+            for packet in packets:
+                expected = []
+                for block, seed in [(packet, 2**64-1), (packet[1:], 9), (b"", 7), (b"", 11)]:
+                    a = (seed + block.count(10)) % 2**64
+                    expected += [a, (a + len(block) - block.count(255)) % 2**64]
+                proc = subprocess.run([self.cwd / ("count"+EXT)], input=packet,
+                                      capture_output=True, timeout=10, check=True)
+                self.assertEqual(list(map(int, proc.stdout.split())), expected)
+
+    def test_byte_count_fallback(self):
+        src = """fn main(){bytes b[2];var c=0;
+            for i in 0..2{if b[i]==c{c=c+1;}}
+            for i in 0..2{if b[i]==0{c=c+2;}}
+            for i in 0..2{if b[i]!=0{c=c+1;}else{c=c+3;}}
+            for i in 0..2{if b[i]==0{c=c+1;write(i);}}
+            print(c);
+            for i in 0..3{if b[i]==0{c=c+1;}}
+            print(c);}"""
+        self.put(src)
+        code = self.cli("build", self.file, "--speed", "--emit-c").stdout
+        self.assertEqual(code.count(b"uint16_t rj_matches"), 1)
+        outcomes = []
+        for opts in ([], ["--speed"]):
+            p = self.cli("run", self.file, "--json", *opts, status=4)
+            self.assertEqual(p.stdout.splitlines(), [b"0113"])
+            self.assertEqual(json.loads(p.stderr)["code"], "R101")
+            outcomes.append((p.stdout, p.stderr))
+        self.assertEqual(*outcomes)
+
     def test_range_bounds_fast_path(self):
         src = """fn walk(a:bytes,b:buffer,n:u64){
             for i in 0..n { if i==3 {break;} b[i]=a[i]+i; }
