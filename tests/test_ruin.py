@@ -381,8 +381,111 @@ class Ruin(unittest.TestCase):
         self.assertEqual(self.error(bad, "E201")["line"], 1)
         self.error("//x\n" * 250001, "E104")
 
+    def test_media_oracle(self):
+        def mix(a, b):
+            result = bytearray()
+            for i in range(0, len(a), 2):
+                value = sum(int.from_bytes(x[i:i+2], "little", signed=True) for x in (a, b))
+                result.extend(max(-32768, min(32767, value)).to_bytes(2, "little", signed=True))
+            return result
+        data = bytes(range(256)) + b"\x00\x80\xff\x7f"
+        other = bytes(reversed(range(256))) + b"\xff\xff\x01\x00"
+        src = """fn main(){bytes a[260];bytes b[260];bytes orig[260];
+            assert(read_into(orig)==260);assert(read_into(b)==260);
+            for n in 0..261{
+                copy_bytes(a,0,orig,0,260);
+                lower_ascii(a,n);write_from(a,260);
+                invert_bytes(a,n);write_from(a,260);
+                if n%2==0{copy_bytes(a,0,orig,0,260);mix_pcm16(a,b,n);write_from(a,260);
+                    mix_pcm16(a,a,n);write_from(a,260);}
+            }}"""
+        expected = bytearray()
+        for n in range(261):
+            block = data[:n].lower()
+            expected += block + data[n:]
+            expected += bytes(x ^ 255 for x in block) + data[n:]
+            if n % 2 == 0:
+                samples = mix(data[:n], other)
+                expected += samples + data[n:]
+                expected += mix(samples, samples) + data[n:]
+        for opts in ([], ["--speed"]):
+            p = self.cli("run", self.put(src), *opts, data=data+other)
+            self.assertEqual(p.stdout, expected)
+
+    def test_media_boundaries(self):
+        for op, code in [("mix_pcm16(a,b,3)", "R116"), ("mix_pcm16(a,b,6)", "R101"),
+                         ("lower_ascii(a,7)", "R101"), ("invert_bytes(a,8)", "R101")]:
+            self.error("fn main(){bytes a[6];bytes b[4];"+op+";}", code, True)
+        self.error("fn main(){buffer a[1];lower_ascii(a,1);}", "E326")
+        c = self.cli("build", self.put("fn main(){bytes a[4];invert_bytes(a,4);}"),
+                     "--emit-c", "--speed").stdout
+        self.assertIn(b"_mm_xor_si128", c)
+        self.assertNotIn(b"rj_mix_pcm16", c)
+        self.assertNotIn(b"RJ_SSE2", self.cli("build", self.put("fn main(){}"),
+                                             "--emit-c", "--speed").stdout)
+
+    def test_scoped_arena(self):
+        src = """struct Row{n:u64,t:str}
+            fn fetch()->Row{
+                arena pool[40];list flags:bool capacity 1 in pool;push(flags,true);
+                for i in 0..1000{
+                    list rows:Row capacity 2 in pool;
+                    assert(reserved(rows)==2&&try_reserve(rows,2)&&!try_reserve(rows,3));
+                    push(rows,Row(i,"row"));push(rows,Row(3,"other"));
+                    assert(!try_push(rows,Row(4,"full")));
+                    if i<999{continue;}
+                    if flags[0]{return rows[0];}
+                }fail("unreachable");
+            }
+            fn main(){arena a[8];
+                while true{list p:u64 capacity 1 in a;push(p,10);break;}
+                list q:u64 capacity 1 in a;push(q,fetch().n);print(q[0]);}"""
+        self.assertEqual(self.output(src), "999\n")
+        report = json.loads(self.cli("check", self.file, "--resources", "--max-list-bytes", "48").stdout)
+        self.assertEqual(report["list_bytes"], 48)
+        c = self.cli("build", self.file, "--emit-c").stdout
+        self.assertEqual(c.count(b"malloc("), 2)
+        self.assertNotIn(b"realloc", c)
+        self.assertNotIn(b"rj_take", self.cli("build", self.put("fn main(){}"), "--emit-c").stdout)
+
+    def test_arena_failure(self):
+        for body, code in [
+            ("arena a[0];", "E204"), ("arena a[8];print(a);", "E340"),
+            ("var a=1;list t:u64 capacity 1 in a;", "E340"),
+            ("arena a[8];list t:u64 capacity 1 in a;push(t,1);push(t,2);", "R112"),
+            ("arena a[9];list t:bool capacity 1 in a;list z:u64 capacity 1 in a;", "R115"),
+            ("arena a[1];list t:u64 capacity 1 in a;", "R115"),
+            ("arena a[8];if true{list x:u64 capacity 1 in a;}print(x[0]);", "E302")
+        ]:
+            self.error("fn main(){"+body+"}", code, code.startswith("R"))
+
+    def test_worker_reuse(self):
+        src = """fn inc(n:u64)->u64{return n+1;}
+        fn double(n:u64)->u64{return n*2;}
+        fn main(){
+            arena scratch[400];buffer b[19];
+            for round in 0..100{
+                list a:u64 capacity 50 in scratch;
+                for i in 0..round%51{push(a,i);}
+                parallel_map(a,1+round%7,inc);
+                parallel_map(b,1+round%5,inc);
+                parallel_map(a,4,double);
+                for i in 0..len(a){assert(a[i]==(i+1)*2);}
+            }
+            for i in 0..len(b){assert(b[i]==100);}print(b[0]);}"""
+        self.put(src)
+        for opts in ([], ["--reuse-workers"]):
+            self.assertEqual(self.cli("run", self.file, "--speed", *opts).stdout.strip(), b"100")
+            c = self.cli("build", self.file, "--emit-c", *opts).stdout
+            self.assertEqual(b"rj_shutdown" in c, bool(opts))
+        p = self.cli("build", self.put("fn main(){}"), "--emit-c", "--reuse-workers")
+        self.assertNotIn(b"rj_threads", p.stdout)
+        self.cli("check", self.file, "--reuse-workers", status=2)
+        src = "fn f(n:u64)->u64{return n;}fn main(){buffer b[2];parallel_map(b,0,f);}"
+        self.assertIn(b"R113", self.cli("run", self.put(src), "--reuse-workers", status=4).stderr)
+
     def test_examples(self):
-        cases = {"playlist": "North 180", "hello": "Hello, Ruin!", "agents": "24\n42", "squares": "49",
+        cases = {"arena": "17650", "playlist": "North 180", "hello": "Hello, Ruin!", "agents": "24\n42", "squares": "49",
                  "gcd": "usage: gcd NUMBER NUMBER", "copy": "", "block_copy": "",
                  "temperatures": "-20 C = -4 F\n-10 C = 14 F\n0 C = 32 F\n10 C = 50 F\n20 C = 68 F"}
         for file in EXAMPLES.glob("*.rj"):
@@ -911,7 +1014,7 @@ class Ruin(unittest.TestCase):
         self.assertEqual(bad.read_bytes(), b"fn main(")
 
     def test_cli_errors(self):
-        self.assertIn(b"0.4.0", self.cli("--version").stdout)
+        self.assertIn(b"0.5.0", self.cli("--version").stdout)
         self.assertIn(b"build", self.cli("--help").stdout)
         for args in [("build",), ("fmt", "x.rj", "--check", "--write"), ("check", "x.c"),
                      ("run", "-o", "x"), ("unknown",), ("build", "x.rj", "-o")]:

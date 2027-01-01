@@ -108,6 +108,20 @@ Value Lower::call(const Node &n) {
         uses.insert("strings");
         return temp(Type::number, "(uint64_t)strlen(" + s + ")");
     }
+    if (name == "invert_bytes" || name == "lower_ascii" || name == "mix_pcm16") {
+        bool mix = name == "mix_pcm16";
+        arity(n, mix ? 3 : 2);
+        auto dst = array(a[0], Type::bytes);
+        auto src = mix ? array(a[1], Type::bytes) : dst;
+        auto size = expect(a.back(), Type::number);
+        string bounds = size + " > " + dst.count;
+        if (mix) bounds += " || " + size + " > " + src.count;
+        line("if (" + bounds + ") " + trap(t, "R101", "media operation exceeds byte array"));
+        if (mix) line("if (" + size + " % 2) " + trap(t, "R116", "PCM16 needs an even byte count"));
+        uses.insert(name);
+        line("rj_" + name + "(" + dst.value.code + ", " + (mix ? src.value.code + ", " : "") + size + ");");
+        return {Type::unit, ""};
+    }
     if (name == "copy_bytes" || name == "fill_bytes" || name == "put_str" || name == "find_byte") {
         uses.insert("strings");
         arity(n, name == "copy_bytes" ? 5 : name == "fill_bytes" ? 4 : 3);

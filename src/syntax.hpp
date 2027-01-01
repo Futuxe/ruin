@@ -5,7 +5,7 @@
 
 namespace rj {
 struct Type {
-    enum Tag { unit, number, integer, boolean, str, buffer, bytes, record, sequence };
+    enum Tag { unit, number, integer, boolean, str, buffer, bytes, record, sequence, arena };
     Tag tag;
     string name;
     Type(Tag kind, string id = {}) : tag(kind), name(std::move(id)) {}
@@ -19,7 +19,7 @@ uint64_t number(const Token &t);
 string unquote(const Token &t);
 
 enum class Op {
-    value, call, index, field, list, binary, unary,
+    value, call, index, field, list, arena, binary, unary,
     bind, buffer, assign, store, branch, loop, range, control, result, discard
 };
 struct Node;
@@ -55,6 +55,6 @@ struct Compilation {
     uint64_t list_bytes = 0, buffer_bytes = 0, message_slots = 0, payload_bytes = 0;
     size_t reachable = 0, agents = 0;
 };
-Compilation compile(const vector<Decl> &program, const vector<string> &files, bool machine, bool check, bool speed);
+Compilation compile(const vector<Decl> &program, const vector<string> &files, bool machine, bool check, bool speed, bool reuse);
 string format(const Tokens &tokens);
 }

@@ -1,0 +1,12 @@
+fn main() {
+    arena scratch[1024];
+    var total = 0;
+    for batch in 0..100 {
+        list values: u64 capacity 128 in scratch;
+        for i in 0..128 {
+            push(values, batch + i);
+        }
+        total = total + values[127];
+    }
+    print(total);
+}

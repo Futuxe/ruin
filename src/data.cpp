@@ -65,24 +65,53 @@ string Binding::data() const {
     return "((" + ctype(item) + " *)" + value.code + ".data)";
 }
 
+void Lower::declare_arena(const Node &n) {
+    uint64_t bytes = number(n.args[0].tok);
+    if (bytes > SIZE_MAX || bytes > UINT64_MAX - list_bytes)
+        fail(n.tok.at, "E336", "arena byte limit overflow");
+    list_bytes += bytes;
+    uses.insert("arena");
+    string id = "v_" + n.tok.text;
+    bind(n.tok, {{Type::arena, id}, false});
+    string cap = "UINT64_C(" + to_string(bytes) + ")";
+    line("struct rj_arena " + id + " = {malloc(" + cap + "), 0, " + cap + "};");
+    line("if (!" + id + ".data) " + trap(n.tok, "R115", "arena allocation failed"));
+    cleanups.push_back("free(" + id + ".data);");
+}
+
 void Lower::declare_list(const Node &n) {
     validate_type(n.annotation, n.tok);
     uint64_t count = number(n.args[0].tok);
     auto size = width(n.annotation);
-    if (count > (UINT64_MAX - list_bytes) / size || count > SIZE_MAX / size)
+    bool fixed = n.args.size() == 2;
+    if (count > SIZE_MAX / size || (!fixed && count > (UINT64_MAX - list_bytes) / size))
         fail(n.tok.at, "E336", "list byte limit overflow");
-    list_bytes += count * size;
     uses.insert("list");
     string id = "v_" + n.tok.text;
-    bind(n.tok, {{Type::sequence, id}, true, id + ".len", n.annotation, "UINT64_C(" + to_string(count) + ")"});
-    owned.push_back(id);
-    line("struct rj_list " + id + " = {0};");
+    string limit = "UINT64_C(" + to_string(count) + ")";
+    bind(n.tok, {{Type::sequence, id}, true, id + ".len", n.annotation, fixed ? "" : limit});
+    if (fixed) {
+        auto &where = n.args[1].tok;
+        auto pool = lookup(where).value;
+        if (pool.type != Type::arena) fail(where.at, "E340", "expected an arena after 'in'");
+        string type = ctype(n.annotation);
+        string mark = "mark_" + n.tok.text;
+        line("size_t " + mark + " = " + pool.code + ".used;");
+        line("struct rj_list " + id + " = {rj_take(&" + pool.code + ", " + limit +
+             ", sizeof(" + type + "), _Alignof(" + type + ")), 0, " + limit + "};");
+        line("if (!" + id + ".data) " + trap(n.tok, "R115", "arena exhausted, include space for alignment"));
+        cleanups.push_back(pool.code + ".used = " + mark + ";");
+    } else {
+        list_bytes += count * size;
+        cleanups.push_back("free(" + id + ".data);");
+        line("struct rj_list " + id + " = {0};");
+    }
 }
 
 // Emit a path-specific cleanup. Keep the compile-time ownership stack intact
 // for sibling branches until the enclosing block itself has been lowered.
 void Lower::release(size_t base) {
-    for (size_t i = owned.size(); i > base; --i) line("free(" + owned[i-1] + ".data);");
+    for (size_t i = cleanups.size(); i > base; --i) line(cleanups[i-1]);
 }
 
 Value Lower::list_call(const Node &n) {
@@ -98,14 +127,19 @@ Value Lower::list_call(const Node &n) {
         line("if (!" + b.count + ") " + trap(n.tok, "R101", "cannot drop from an empty list"));
         line("--" + b.count + ";");
     } else {
-        uses.insert("grow");
         string value = expect(n.args[1], push ? b.item : Type::number);
         // Only statement operations can decrease len. Array loads and lengths
         // are captured before any further argument can grow the list.
-        string needed = push ? b.count + " + 1" : value;
-        string grow = "rj_grow(&" + id + ", " + needed + ", " + b.limit + ", sizeof(" + ctype(b.item) + "))";
-        if (!push) return temp(Type::boolean, grow);
-        string ok = "(" + b.count + " < " + id + ".cap || (" + b.count + " < " + b.limit + " && " + grow + "))";
+        string ok = "(" + b.count + " < " + id + ".cap)";
+        if (b.limit.empty()) {
+            if (!push) return temp(Type::boolean, value + " <= " + id + ".cap");
+        } else {
+            uses.insert("grow");
+            string needed = push ? b.count + " + 1" : value;
+            string grow = "rj_grow(&" + id + ", " + needed + ", " + b.limit + ", sizeof(" + ctype(b.item) + "))";
+            if (!push) return temp(Type::boolean, grow);
+            ok = "(" + ok + " || (" + b.count + " < " + b.limit + " && " + grow + "))";
+        }
         string append = b.data() + "[" + b.count + "++] = " + value + ";";
         if (name == "try_push") {
             auto result = temp(Type::boolean, ok);

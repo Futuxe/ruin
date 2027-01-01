@@ -5,13 +5,14 @@
 #include <random>
 
 namespace rj {
-static constexpr const char *usage = R"(Ruin 0.4.0
+static constexpr const char *usage = R"(Ruin 0.5.0
   ruin check FILE.rj [--resources] [--json]
   ruin build FILE.rj [-o PATH] [--size | --speed] [--force] [--emit-c] [--json]
   ruin run FILE.rj [--size | --speed] [--json] [-- ARGS...]
   ruin fmt FILE.rj [--check | --write] [--json]
   ruin --help | --version
 check, build and run accept --max-buffer-bytes N and --max-list-bytes N.
+build and run accept --reuse-workers for repeated parallel_map calls.
 Native builds accept repeated --native FILE.c, --include DIR, --lib-dir DIR and --link NAME.
 Diagnostics go to stderr. CC selects one C11 compiler executable.
 )";
@@ -41,7 +42,7 @@ struct Temporary {
 struct Options {
     string cmd, file, output;
     vector<string> args, files, native, includes, libraries;
-    bool machine = false, size = false, speed = false, emit = false, force = false;
+    bool reuse = false, machine = false, size = false, speed = false, emit = false, force = false;
     bool check = false, replace = false, resources = false;
     uint64_t budget = UINT64_MAX, list_budget = UINT64_MAX;
 };
@@ -94,6 +95,7 @@ static void parse_args(Options &o, int argc, char **argv) {
             if (parsed.ec != std::errc{} || parsed.ptr != end)
                 invalid("expected an unsigned byte count");
         }
+        else if (s == "--reuse-workers" && (o.cmd == "build" || o.cmd == "run")) o.reuse = true;
         else if (s == "--size" && (o.cmd == "build" || o.cmd == "run")) o.size = true;
         else if (s == "--speed" && (o.cmd == "build" || o.cmd == "run")) o.speed = true;
         else if (s == "--check" && o.cmd == "fmt") o.check = true;
@@ -141,7 +143,7 @@ static int driver(Options &o) {
         return 0;
     }
     auto program = load_program(o.file, o.files);
-    auto result = compile(program, o.files, o.machine, o.cmd == "check", o.speed);
+    auto result = compile(program, o.files, o.machine, o.cmd == "check", o.speed, o.reuse);
     if (result.buffer_bytes > o.budget)
         fail({}, "E330", "declared buffer bound " + to_string(result.buffer_bytes) +
              " bytes exceeds limit " + to_string(o.budget));
@@ -233,7 +235,7 @@ static int diagnose(const Options &o, const Error &e) {
 
 int main(int argc, char **argv) {
     if (argc == 2 && std::string(argv[1]) == "--help") { std::cout << rj::usage; return 0; }
-    if (argc == 2 && std::string(argv[1]) == "--version") { std::cout << "ruin 0.4.0\n"; return 0; }
+    if (argc == 2 && std::string(argv[1]) == "--version") { std::cout << "ruin 0.5.0\n"; return 0; }
     rj::Options options;
     try {
         rj::parse_args(options, argc, argv);

@@ -60,9 +60,7 @@ string Lower::parallel_runtime() const {
     string c = R"C(
 typedef void (*rj_apply)(uint64_t *, uint64_t);
 struct rj_chunk { uint64_t *data; uint64_t len; rj_apply apply; };
-static void rj_work(struct rj_chunk *job) {
-    job->apply(job->data, job->len);
-}
+static void rj_work(struct rj_chunk *job);
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -88,6 +86,107 @@ static bool rj_launch(rj_thread *id, struct rj_chunk *job) {
 }
 static bool rj_join(rj_thread id) { return pthread_join(id, NULL) == 0; }
 #endif
+)C";
+    if (pooled) c += R"C(
+#ifdef _WIN32
+typedef CONDITION_VARIABLE rj_condition;
+static SRWLOCK rj_lock = SRWLOCK_INIT;
+static CONDITION_VARIABLE rj_done = CONDITION_VARIABLE_INIT;
+static bool rj_init(rj_condition *c) { InitializeConditionVariable(c); return true; }
+static void rj_destroy(rj_condition *c) { (void)c; }
+static void rj_enter(void) { AcquireSRWLockExclusive(&rj_lock); }
+static void rj_leave(void) { ReleaseSRWLockExclusive(&rj_lock); }
+static void rj_wait(rj_condition *c) {
+    if (!SleepConditionVariableSRW(c, &rj_lock, INFINITE, 0)) abort();
+}
+static void rj_notify(rj_condition *c) { WakeConditionVariable(c); }
+#else
+typedef pthread_cond_t rj_condition;
+static pthread_mutex_t rj_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t rj_done = PTHREAD_COND_INITIALIZER;
+static bool rj_init(rj_condition *c) { return !pthread_cond_init(c, NULL); }
+static void rj_destroy(rj_condition *c) { pthread_cond_destroy(c); }
+static void rj_enter(void) { if (pthread_mutex_lock(&rj_lock)) abort(); }
+static void rj_leave(void) { if (pthread_mutex_unlock(&rj_lock)) abort(); }
+static void rj_wait(rj_condition *c) { if (pthread_cond_wait(c, &rj_lock)) abort(); }
+static void rj_notify(rj_condition *c) { if (pthread_cond_signal(c)) abort(); }
+#endif
+
+// Only the application thread submits jobs. Each worker has its own signal
+// and predicate. No worker reads job storage after the completion barrier.
+static struct rj_chunk rj_jobs[31];
+static rj_condition rj_start[31];
+static bool rj_busy[31], rj_stop;
+static rj_thread rj_threads[31];
+static unsigned rj_started, rj_remaining;
+
+static void rj_work(struct rj_chunk *job) {
+    unsigned i = (unsigned)(job - rj_jobs);
+    rj_enter();
+    for (;;) {
+        while (!rj_busy[i] && !rj_stop) rj_wait(&rj_start[i]);
+        if (rj_stop) break;
+        struct rj_chunk local = *job;
+        rj_leave();
+        local.apply(local.data, local.len);
+        rj_enter();
+        rj_busy[i] = false;
+        if (--rj_remaining == 0) rj_notify(&rj_done);
+    }
+    rj_leave();
+}
+
+static bool rj_shutdown(void) {
+    rj_enter();
+    rj_stop = true;
+    for (unsigned i = 0; i < rj_started; ++i) rj_notify(&rj_start[i]);
+    rj_leave();
+    for (unsigned i = 0; i < rj_started; ++i) {
+        if (!rj_join(rj_threads[i])) return false;
+        rj_destroy(&rj_start[i]);
+    }
+    return true;
+}
+
+static void rj_map(uint64_t *data, uint64_t len, unsigned workers, rj_apply apply,
+                   const char *file, int line, int column) {
+    (void)file; (void)line; (void)column;
+    if (len < 2 || workers == 1) {
+        apply(data, len);
+        return;
+    }
+    if (len < workers) workers = (unsigned)len;
+    while (rj_started < workers - 1) {
+        unsigned i = rj_started;
+        if (!rj_init(&rj_start[i])) break;
+        if (!rj_launch(&rj_threads[i], &rj_jobs[i])) {
+            rj_destroy(&rj_start[i]);
+            break;
+        }
+        ++rj_started;
+    }
+    if (workers > rj_started + 1) workers = rj_started + 1;
+    uint64_t width = len / workers, extra = len % workers, offset = 0;
+    rj_enter();
+    rj_remaining = workers - 1;
+    for (unsigned i = 0; i < workers - 1; ++i) {
+        uint64_t take = width + (i < extra);
+        rj_jobs[i] = (struct rj_chunk){data + offset, take, apply};
+        offset += take;
+        rj_busy[i] = true;
+        rj_notify(&rj_start[i]);
+    }
+    rj_leave();
+    apply(data + offset, len - offset);
+    rj_enter();
+    while (rj_remaining) rj_wait(&rj_done);
+    rj_leave();
+}
+)C";
+    else c += R"C(
+static void rj_work(struct rj_chunk *job) {
+    job->apply(job->data, job->len);
+}
 
 static void rj_map(uint64_t *data, uint64_t len, unsigned workers, rj_apply apply,
                    const char *file, int line, int column) {

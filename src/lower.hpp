@@ -23,6 +23,7 @@ struct Mailbox {
     unsigned width;
 };
 string scheduler(const vector<Mailbox> &boxes, bool discard, bool forwards, bool partial);
+string media_runtime(const std::set<string> &uses, bool speed);
 string runtime(const vector<string> &files, bool machine, const std::set<string> &uses);
 
 // Name resolution, type checking and lowering share a walk. Code is buffered
@@ -42,9 +43,10 @@ class Lower {
     bool forwards = false;
     uint64_t unsigned_bound(const Node &value);
     unsigned payload_width(const Decl &agent) const;
-    vector<string> owned;
+    vector<string> cleanups;
     vector<size_t> loop_bases;
     void release(size_t base);
+    void declare_arena(const Node &n);
     void declare_list(const Node &n);
     std::set<string> kernels, validated;
     Value parallel_map(const Node &n);
@@ -55,7 +57,7 @@ class Lower {
     string records(const vector<Decl> &program, bool check);
     unsigned width(const Type &type) const;
     bool emitting = true, has_agents = false;
-    const bool speed;
+    const bool speed, pooled;
     bool machine_errors = false;
     // Keep locations of bounds checks while emitting one innermost range.
     struct Range {
@@ -92,7 +94,7 @@ class Lower {
     void check_graph(Compilation &result);
     void mark_reachable();
 public:
-    explicit Lower(bool optimize) : speed(optimize) {}
+    Lower(bool optimize, bool reuse) : speed(optimize), pooled(reuse) {}
     Compilation generate(const vector<Decl> &program, const vector<string> &files, bool machine, bool check);
 };
 }

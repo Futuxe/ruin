@@ -114,6 +114,7 @@ Value Lower::expr(const Node &n) {
         auto v = lookup(n.tok).value;
         if (current->agent() && current->params[0].name.text == op)
             reads_payload.insert(current->name.text);
+        if (v.type == Type::arena) fail(n.tok.at, "E340", "an arena can only provide list storage");
         if (array_type(v.type) || v.type == Type::sequence) fail(n.tok.at, "E305", "use an index or len(name)");
         return v;
     }
@@ -175,7 +176,7 @@ Value Lower::expr(const Node &n) {
 
 bool Lower::statements(const vector<Node> &block, bool scoped) {
     if (scoped) scopes.emplace_back();
-    size_t base = owned.size();
+    size_t base = cleanups.size();
     bool returned = false;
     for (const auto &n : block) {
         auto &t = n.tok;
@@ -194,6 +195,7 @@ bool Lower::statements(const vector<Node> &block, bool scoped) {
             line(string(state ? "static " : "") + ctype(v.type) + " " + id + " = " + v.code + ";");
             break;
         }
+        case Op::arena: declare_arena(n); break;
         case Op::list: declare_list(n); break;
         case Op::buffer: {
             auto count = number(n.args[0].tok);
@@ -280,7 +282,7 @@ bool Lower::statements(const vector<Node> &block, bool scoped) {
             line("for (" + ctype(start.type) + " " + id + " = " + first.code + "; " +
                  id + " < " + end.code + "; ++" + id + ") {");
             ++indent;
-            loop_bases.push_back(owned.size());
+            loop_bases.push_back(cleanups.size());
             statements(n.blocks->body);
             loop_bases.pop_back();
             --indent;
@@ -305,7 +307,7 @@ bool Lower::statements(const vector<Node> &block, bool scoped) {
             else code.insert(mark, string(indent * 4, ' ') + "for (;;) {\n");
             ++indent;
             if (!simple) line("if (!" + test + ") break;");
-            loop_bases.push_back(owned.size());
+            loop_bases.push_back(cleanups.size());
             statements(n.blocks->body);
             loop_bases.pop_back();
             --indent;
@@ -317,7 +319,7 @@ bool Lower::statements(const vector<Node> &block, bool scoped) {
         }
     }
     if (!returned) release(base);
-    owned.resize(base);
+    cleanups.resize(base);
     if (scoped) scopes.pop_back();
     return returned;
 }
@@ -354,7 +356,7 @@ Compilation Lower::generate(const vector<Decl> &program, const vector<string> &f
     machine_errors = machine;
     static const std::set<string> builtins = {
         "print", "write", "assert", "fail", "argc", "arg", "parse_u64", "parse_i64", "to_i64", "to_u64", "len", "read_byte", "write_byte", "read_into", "write_from",
-        "copy_bytes", "fill_bytes", "put_str", "find_byte",
+        "invert_bytes", "lower_ascii", "mix_pcm16", "copy_bytes", "fill_bytes", "put_str", "find_byte",
         "parallel_map", "push", "try_push", "try_reserve", "reserved", "clear", "drop_last",
         "send", "try_send", "pending", "discard", "step", "drain"
     };
@@ -415,6 +417,8 @@ Compilation Lower::generate(const vector<Decl> &program, const vector<string> &f
     if (uses.count("args")) line("rj_argc = argc; rj_argv = argv;");
     if (uses.count("input") || uses.count("bytes")) line("rj_binary();");
     line("f_main();");
+    if (pooled && !kernels.empty())
+        line("if (!rj_shutdown()) " + trap(main.name, "R114", "worker join failed"));
     if (!agents.empty())
         line("if (rj_ready()) " + trap(main.name, "R103", "messages pending at exit, drain or discard them"));
     if (uses.count("output"))
@@ -422,7 +426,7 @@ Compilation Lower::generate(const vector<Decl> &program, const vector<string> &f
     line("return 0;");
     --indent;
     line("}");
-    result.code = runtime(files, machine, uses) + prototypes + "\n";
+    result.code = runtime(files, machine, uses) + media_runtime(uses, speed) + prototypes + "\n";
     result.threaded = !kernels.empty();
     if (result.threaded) result.code += parallel_runtime();
     result.code += scheduler(boxes, uses.count("discard"), forwards, uses.count("partial"));
@@ -430,7 +434,7 @@ Compilation Lower::generate(const vector<Decl> &program, const vector<string> &f
     return result;
 }
 
-Compilation compile(const vector<Decl> &program, const vector<string> &files, bool machine, bool check, bool speed) {
-    return Lower(speed).generate(program, files, machine, check);
+Compilation compile(const vector<Decl> &program, const vector<string> &files, bool machine, bool check, bool speed, bool reuse) {
+    return Lower(speed, reuse).generate(program, files, machine, check);
 }
 }

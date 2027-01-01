@@ -13,6 +13,7 @@ string type_name(Type t) {
         case Type::bytes: return "bytes";
         case Type::record: return t.name;
         case Type::sequence: return "list";
+        case Type::arena: return "arena";
         default: return "void";
     }
 }
@@ -67,7 +68,7 @@ class Parser {
     }
     Token name() {
         static const std::unordered_set<string> reserved = {
-            "struct", "list", "import", "extern", "fn", "agent", "state", "capacity", "let", "var", "buffer", "bytes",
+            "struct", "arena", "list", "import", "extern", "fn", "agent", "state", "capacity", "let", "var", "buffer", "bytes",
             "if", "else", "while", "for", "in", "break", "continue", "i64", "return", "true", "false", "u64", "bool", "str"
         };
         auto t = peek();
@@ -166,12 +167,20 @@ class Parser {
     Node statement(int level) {
         auto t = peek();
         if (eat("let") || eat("var")) return binding(t);
+        if (eat("arena")) {
+            Node n{Op::arena, name()};
+            need("[");
+            n.args.push_back({Op::value, size()});
+            need("]"); need(";");
+            return n;
+        }
         if (eat("list")) {
             Node n{Op::list, name()};
             need(":");
             n.annotation = type();
             need("capacity");
             n.args.push_back({Op::value, size()});
+            if (eat("in")) n.args.push_back({Op::value, name()});
             need(";");
             return n;
         }

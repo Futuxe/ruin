@@ -15,6 +15,17 @@ string runtime(const vector<string> &files, bool machine, const std::set<string>
 )C";
     if (uses.count("output")) c += "#include <inttypes.h>\n";
     if (uses.count("strings")) c += "#include <string.h>\n";
+    if (uses.count("arena")) c += R"C(#include <stdlib.h>
+struct rj_arena { unsigned char *data; size_t used, capacity; };
+static void *rj_take(struct rj_arena *a, uint64_t n, size_t width, size_t alignment) {
+    size_t left = a->capacity - a->used;
+    size_t gap = (alignment - a->used % alignment) % alignment;
+    if (gap > left || n > (left - gap) / width) return NULL;
+    unsigned char *result = a->data + a->used + gap;
+    a->used += gap + (size_t)n * width;
+    return result;
+}
+)C";
     if (uses.count("list")) c += R"C(#include <stdlib.h>
 struct rj_list { void *data; uint64_t len, cap; };
 )C";
