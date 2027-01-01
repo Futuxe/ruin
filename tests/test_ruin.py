@@ -1,0 +1,280 @@
+"""Public CLI and compiled binary tests, no third-party packages."""
+import json
+import os
+from pathlib import Path
+import random
+import subprocess
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+EXT = ".exe" if os.name == "nt" else ""
+RUIN = ROOT / ("ruin" + EXT)
+EXAMPLES = ROOT / "examples"
+
+
+class Ruin(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix="ruin test ")
+        self.addCleanup(temp.cleanup)
+        self.cwd = Path(temp.name)
+        self.file = self.cwd / "example input.rj"
+
+    def cli(self, *args, status=0, data=b"", cc=None):
+        env = os.environ.copy()
+        if cc is not None:
+            env["CC"] = cc
+        p = subprocess.run([RUIN, *args], input=data, capture_output=True, timeout=30,
+                           env=env, cwd=self.cwd)
+        self.assertEqual(p.returncode, status, (args, p.stdout, p.stderr))
+        return p
+
+    def put(self, source):
+        self.file.write_bytes(source.encode() if isinstance(source, str) else source)
+        return self.file
+
+    def output(self, source, *args):
+        p = self.cli("run", self.put(source), "--", *args)
+        self.assertEqual(p.stderr, b"")
+        return p.stdout.decode().replace("\r\n", "\n")
+
+    def error(self, source, code, runtime=False):
+        result = self.cli("run" if runtime else "check", "--json", self.put(source),
+                          status=4 if runtime else 1)
+        error = json.loads(result.stderr)
+        self.assertEqual(error["code"], code, error)
+        self.assertEqual(error["file"], str(self.file))
+        self.assertEqual(error["severity"], "error")
+        self.assertGreater(error["line"], 0)
+        self.assertGreater(error["column"], 0)
+        return error
+
+    def test_examples(self):
+        cases = {"hello": "Hello, Ruin!", "agents": "24\n42", "squares": "49",
+                 "gcd": "usage: gcd NUMBER NUMBER", "copy": ""}
+        for file in EXAMPLES.glob("*.rj"):
+            with self.subTest(file=file.name):
+                self.cli("fmt", "--check", file)
+                self.cli("check", file, cc="missing-compiler")
+                p = self.cli("run", file)
+                self.assertEqual(p.stdout.decode().replace("\r\n", "\n").strip(), cases[file.stem])
+
+    def test_binary_stdio(self):
+        payload = bytes(range(256)) * 30
+        p = self.cli("run", EXAMPLES / "copy.rj", data=payload)
+        self.assertEqual(p.stdout, payload)
+
+    def test_precedence_and_wrap(self):
+        s = """fn main() {
+            print(3 + 4 * (10 - 5) / 2);
+            print(10 - 3 - 1);
+            print(18446744073709551615 + 1);
+            print(0 - 1);
+            print(true || false && false);
+            print(9 % 4 == 1 && !false);
+        }"""
+        self.assertEqual(self.output(s), "13\n6\n0\n18446744073709551615\ntrue\ntrue\n")
+
+    def test_order_and_short_circuit(self):
+        s = """fn main() {
+            print(add(show(1), show(2)));
+            assert(true || 4 / 0 == 0);
+            assert(!(false && 1 % 0 == 0));
+        }
+        fn show(n:u64) -> u64 { write(n); return n; }
+        fn add(a:u64, b:u64) -> u64 { return a+b; }"""
+        self.assertEqual(self.output(s), "123\n")
+
+    def test_branches_loops_buffers(self):
+        s = """fn test(b:bool) -> str { if b {return "ok";} else {return "no";} }
+        fn main() {
+            buffer a[3]; var i = 0;
+            while i < len(a) { a[i] = a[i] + i; i = i+1; }
+            print(test(a[2] == 2)); print(test(false));
+        }"""
+        self.assertEqual(self.output(s), "ok\nno\n")
+
+    def test_strings(self):
+        s = r'''fn main() {
+            print("żółw\t??/\n\"\\"); print(len("é"));
+            assert("a" != "b"); assert("a" == arg(0));
+        }'''
+        self.assertEqual(self.output(s, "a"), 'żółw\t??/\n"\\\n2\n')
+
+    def test_argument_boundaries(self):
+        s = """fn main() {
+            print(argc()); print(arg(0)); print(arg(1)); print(arg(2)); print(arg(3));
+            assert(arg(18446744073709551615) == "");
+        }"""
+        self.assertEqual(self.output(s, 'a b"c\\', "", "--json"), '3\na b"c\\\n\n--json\n\n')
+
+    def test_location(self):
+        e = self.error("fn main() {\n    print(@);\n}", "E100")
+        self.assertEqual((e["line"], e["column"]), (2, 11))
+        e = self.cli("check", self.file, status=1)
+        self.assertIn(b":2:11: error[E100]", e.stderr)
+
+    def test_lex_and_parse_errors(self):
+        for s, code in [
+            ('fn main(){ print("bad); }', "E101"),
+            (r'fn main(){print("\x");}', "E102"),
+            (b"fn main(){}//\xff", "E103"), (b"//\0", "E103"),
+            ("fn main( ", "E201"), ("fn main(){", "E200"),
+            ("fn main(){let x=2}", "E200"), ("fn main(){let x=;}", "E205"),
+            ("fn main(){print(18446744073709551616);}", "E202"),
+            ("fn main(){print(" + "!" * 80 + "true);}", "E206"),
+            ("fn main(){buffer x[0];}", "E204"), ("agent x() capacity 1 {}", "E209"),
+        ]:
+            with self.subTest(source=s):
+                self.error(s, code)
+
+    def test_semantics(self):
+        for s, code in [
+            ("", "E317"), ("fn main(n:u64) {}", "E317"),
+            ("fn main(){ let x=1; x=2; }", "E309"),
+            ("fn main(){ let n: bool=1; }", "E304"),
+            ("fn main(){ let a=1; let a=2; }", "E301"),
+            ("fn main(){ if true {let z=2;} print(z); }", "E302"),
+            ("fn main(){ if 4 {} }", "E304"),
+            ("fn main(){ print(true + 1); }", "E304"),
+            ("fn main(){ print(print(1)); }", "E306"),
+            ("fn main(){ print(); }", "E320"),
+            ("fn a()->u64 { if true {return 1;} } fn main(){}", "E312"),
+            ("fn main(){ a(); } fn a(){ b(); } fn b(){ a(); }", "E313"),
+            ("fn main(){ return; print(0); }", "E307"),
+            ("fn main(){buffer x[4000];buffer y[97];}", "E308"),
+            ("fn main(){ buffer a[1]; print(a); }", "E305"),
+            ("fn main(){buffer a[1]; a[false]=0;}", "E304"),
+            ("fn main(){ absent(); }", "E321"),
+            ("fn main(){ main(); }", "E322"),
+            ("fn main(){ parse_u64(\"1\"); }", "E310"),
+        ]:
+            with self.subTest(source=s):
+                self.error(s, code)
+
+    def test_traps(self):
+        for s, code in [
+            ("buffer a[2];print(a[2]);", "R101"), ("buffer a[2];a[3]=0;", "R101"),
+            ("print(8/0);", "R102"), ("print(8%0);", "R102"),
+            ("assert(false);", "R105"), ("write_byte(256);", "R106"),
+            ('print(parse_u64("18446744073709551616"));', "R108"),
+            ('print(parse_u64(""));', "R108"), ('print(parse_u64("-1"));', "R108"),
+        ]:
+            with self.subTest(source=s):
+                self.error("fn main(){" + s + "}", code, runtime=True)
+
+    def test_two_agents_rotate_and_wrap(self):
+        s = """agent a(n:u64) capacity 2 { print(n); }
+        agent b(s:str) capacity 2 { print(s); }
+        fn main(){
+            send(a,1); send(a,2); send(b,"b"); send(b,"c");
+            assert(!try_send(a,3)); assert(step()); assert(try_send(a,3));
+            assert(pending(a)==2); assert(!drain(2)); assert(drain(2));
+            assert(!step()); assert(drain(0));
+        }"""
+        self.assertEqual(self.output(s), "1\nb\n2\nc\n3\n")
+
+    def test_budget_and_discard(self):
+        s = """agent tick(b:bool) capacity 1 {
+            state n = 0; n=n+1; print(n); send(tick,!b);
+        }
+        agent out(n:u64) capacity 1 {print(n);}
+        fn main(){
+            send(tick,true); assert(!drain(0)); assert(!drain(3));
+            send(out,42); discard(tick); discard(tick); assert(drain(1));
+            send(tick,false); assert(step()); discard(tick);
+        }"""
+        self.assertEqual(self.output(s), "1\n2\n3\n42\n4\n")
+
+    def test_single_agent(self):
+        s = """agent down(n:u64) capacity 1 { write(n); if n>1 {send(down,n-1);} }
+        fn main(){ send(down,4); assert(drain(4)); send(down,9); discard(down); }"""
+        self.assertEqual(self.output(s), "4321")
+
+    def test_random_mailbox_oracle(self):
+        rng = random.Random(12)
+        ready, output, commands = [], [], []
+        queues = {i: [] for i in range(4)}
+        for x in range(300):
+            i = rng.randrange(4)
+            if rng.randrange(3) and len(queues[i]) < 3:
+                commands.append(f"send(a{i},{x});")
+                if not queues[i]:
+                    ready.append(i)
+                queues[i].append(x)
+            elif rng.randrange(5) == 0:
+                commands.append(f"discard(a{i});")
+                queues[i].clear()
+                if i in ready:
+                    ready.remove(i)
+            elif ready:
+                commands.append("assert(step());")
+                j = ready.pop(0)
+                output.append(str(queues[j].pop(0)))
+                if queues[j]:
+                    ready.append(j)
+        decl = "".join(f"agent a{i}(n:u64) capacity 3 {{print(n);}}" for i in queues)
+        cleanup = "".join(f"discard(a{i});" for i in queues)
+        self.assertEqual(self.output(decl + "fn main(){" + "".join(commands) + cleanup + "}").splitlines(), output)
+
+    def test_agent_errors(self):
+        decl = "agent a(n:u64) capacity 1 { state z=0; }"
+        for s, code in [
+            ("send(a,true);", "E304"), ("send(z,1);", "E325"),
+            ("print(z);", "E302"), ("a(1);", "E322"),
+            ("send(a,1); return;", "R103"), ("send(a,1);send(a,2);", "R107")
+        ]:
+            with self.subTest(source=s):
+                self.error(decl + "fn main(){" + s + "}", code, code.startswith("R"))
+        self.error("agent a(n:u64) capacity 1 {assert(step());} fn main(){}", "E323")
+        self.error("agent a(n:u64) capacity 1 {state z=n;} fn main(){}", "E303")
+        self.error("agent a(n:u64) capacity 1048577 {} fn main(){}", "E316")
+
+    def test_formatter(self):
+        src = self.put('// comment\nfn main(){let n=2; // side\nif n>1{print("a  b");}else{print(n);}}')
+        self.cli("fmt", src, "--check", status=1)
+        expected = self.cli("fmt", src).stdout.replace(b"\r\n", b"\n")
+        self.assertIn(b'    let n = 2; // side\n', expected)
+        self.assertIn(b'} else {', expected)
+        self.cli("fmt", src, "--write")
+        self.assertEqual(src.read_bytes(), expected)
+        self.cli("fmt", src, "--check")
+        self.assertEqual(self.cli("run", src).stdout.strip(), b"a  b")
+        bad = self.put("fn main(")
+        self.cli("fmt", "--write", bad, status=1)
+        self.assertEqual(bad.read_bytes(), b"fn main(")
+
+    def test_cli_errors(self):
+        self.assertIn(b"0.1.0", self.cli("--version").stdout)
+        self.assertIn(b"build", self.cli("--help").stdout)
+        for args in [("build",), ("fmt", "x.rj", "--check", "--write"), ("check", "x.c"),
+                     ("run", "-o", "x"), ("unknown",), ("build", "x.rj", "-o")]:
+            p = self.cli(*args, "--json", status=2)
+            self.assertEqual(json.loads(p.stderr)["code"], "E001")
+        self.cli("check", "missing.rj", status=3)
+        p = self.cli("build", self.put("fn main(){}"), "--json", status=3, cc="no-such-compiler")
+        self.assertEqual(json.loads(p.stderr)["code"], "E003")
+
+    def test_build_and_protection(self):
+        self.put("fn main(){print(42);}")
+        binpath = self.cwd / ("output file" + EXT)
+        binpath.write_bytes(b"previous")
+        self.cli("build", self.file, "-o", binpath, status=2)
+        self.cli("build", self.file, "-o", binpath, "--force", cc="missing-cc", status=3)
+        self.assertEqual(binpath.read_bytes(), b"previous")
+        self.cli("build", self.file, "-o", binpath, "--size", "--force")
+        self.assertEqual(subprocess.check_output([binpath]).strip(), b"42")
+        self.cli("build", self.file, "--emit-c", "--force", "-o", self.file, status=2)
+        self.cli("build", self.file)
+        self.assertTrue((self.cwd / (self.file.stem + EXT)).is_file())
+
+    def test_opt_in_runtime(self):
+        for source in ["fn main(){}", "fn main(){print(42);}"]:
+            p = self.cli("build", "--emit-c", self.put(source), cc="missing-cc")
+            for marker in (b"rj_step", b"rj_schedule", b"rj_drain", b"rj_read", b"rj_parse", b"rj_argv"):
+                self.assertNotIn(marker, p.stdout)
+        self.assertIn(b"rj_schedule", self.cli("build", "--emit-c", EXAMPLES / "agents.rj").stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

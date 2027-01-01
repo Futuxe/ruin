@@ -1,0 +1,8 @@
+// EOF is 256, outside the byte range.
+fn main() {
+    var b = read_byte();
+    while b != 256 {
+        write_byte(b);
+        b = read_byte();
+    }
+}

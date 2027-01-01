@@ -1,0 +1,219 @@
+#include "syntax.hpp"
+#include <charconv>
+#include <unordered_set>
+
+namespace rj {
+string type_name(Type t) {
+    switch (t) {
+        case Type::number: return "u64";
+        case Type::boolean: return "bool";
+        case Type::str: return "str";
+        case Type::buffer: return "buffer";
+        default: return "void";
+    }
+}
+
+uint64_t number(const Token &t) {
+    uint64_t value;
+    auto end = t.text.data() + t.text.size();
+    auto r = std::from_chars(t.text.data(), end, value);
+    if (r.ec != std::errc{} || r.ptr != end)
+        fail(t.at, "E202", "expected an unsigned 64-bit decimal integer");
+    return value;
+}
+
+static int precedence(const string &op) {
+    if (op == "||") return 1;
+    if (op == "&&") return 2;
+    if (op == "==" || op == "!=") return 3;
+    if (op == "<" || op == ">" || op == "<=" || op == ">=") return 4;
+    if (op == "+" || op == "-") return 5;
+    if (op == "*" || op == "/" || op == "%") return 6;
+    return 0;
+}
+
+class Parser {
+    const vector<Token> &tokens;
+    size_t i = 0;
+    int depth = 0, terms = 0;
+    const Token &peek() {
+        while (tokens[i].kind == Kind::comment) ++i;
+        return tokens[i];
+    }
+    bool eat(const string &s) {
+        if (peek().text != s) return false;
+        ++i;
+        return true;
+    }
+    void need(const string &s) {
+        if (!eat(s)) fail(peek().at, "E200", "expected '" + s + "'");
+    }
+    Token name() {
+        static const std::unordered_set<string> reserved = {
+            "fn", "agent", "state", "capacity", "let", "var", "buffer",
+            "if", "else", "while", "return", "true", "false", "u64", "bool", "str"
+        };
+        auto t = peek();
+        if (t.kind != Kind::word || reserved.count(t.text))
+            fail(t.at, "E201", "expected a name other than a keyword");
+        ++i;
+        return t;
+    }
+    Type type() {
+        if (eat("u64")) return Type::number;
+        if (eat("bool")) return Type::boolean;
+        if (eat("str")) return Type::str;
+        fail(peek().at, "E203", "expected type u64, bool or str");
+    }
+    Token size() {
+        Token n = peek();
+        if (n.kind != Kind::number || !number(n))
+            fail(n.at, "E204", "expected a positive literal capacity");
+        ++i;
+        return n;
+    }
+    Node primary() {
+        auto t = peek();
+        if (eat("(")) {
+            Node n = expression();
+            need(")");
+            return n;
+        }
+        if (eat("!")) {
+            Node n{Op::unary, t};
+            n.args.push_back(expression(7));
+            return n;
+        }
+        if (t.kind == Kind::literal || t.kind == Kind::number ||
+            t.text == "true" || t.text == "false") {
+            ++i;
+            return {Op::value, t};
+        }
+        if (t.kind != Kind::word) fail(t.at, "E205", "expected an expression");
+        name();
+        if (eat("(")) {
+            Node n{Op::call, t};
+            if (!eat(")")) {
+                do { n.args.push_back(expression()); } while (eat(","));
+                need(")");
+            }
+            return n;
+        }
+        if (eat("[")) {
+            Node n{Op::index, t};
+            n.args.push_back(expression());
+            need("]");
+            return n;
+        }
+        return {Op::value, t};
+    }
+    Node expression(int min = 1) {
+        if (!depth) terms = 0;
+        if (++terms > 256) fail(peek().at, "E206", "split this expression into bindings");
+        if (++depth > 64) fail(peek().at, "E206", "expression nesting exceeds 64");
+        Node left = primary();
+        int count = 0;
+        while (precedence(peek().text) >= min) {
+            if (++count > 64) fail(peek().at, "E206", "split this operator chain");
+            auto op = tokens[i++];
+            Node n{Op::binary, op};
+            n.args.push_back(std::move(left));
+            n.args.push_back(expression(precedence(op.text) + 1));
+            left = std::move(n);
+        }
+        --depth;
+        return left;
+    }
+    Node binding(Token keyword) {
+        Node n{Op::bind, name()};
+        n.args.push_back({Op::value, keyword});
+        if (eat(":")) n.annotation = type();
+        need("=");
+        n.args.push_back(expression());
+        need(";");
+        return n;
+    }
+    Node statement(int level) {
+        auto t = peek();
+        if (eat("let") || eat("var")) return binding(t);
+        if (eat("buffer")) {
+            Node n{Op::buffer, name()};
+            need("[");
+            n.args.push_back({Op::value, size()});
+            need("]"); need(";");
+            return n;
+        }
+        if (eat("if") || eat("while")) {
+            Node n{t.text == "if" ? Op::branch : Op::loop, t};
+            n.args.push_back(expression());
+            need("{");
+            n.body = block(level + 1);
+            if (n.op == Op::branch && eat("else")) {
+                need("{");
+                n.other = block(level + 1);
+            }
+            return n;
+        }
+        if (eat("return")) {
+            Node n{Op::result, t};
+            if (!eat(";")) { n.args.push_back(expression()); need(";"); }
+            return n;
+        }
+        Node n = expression();
+        if (eat("=")) {
+            if (n.op == Op::index) n.op = Op::store;
+            else if (n.op == Op::value && n.tok.kind == Kind::word) n.op = Op::assign;
+            else fail(t.at, "E207", "expected a variable or buffer element on the left");
+            n.args.push_back(expression());
+        } else {
+            if (n.op != Op::call) fail(t.at, "E208", "expected assignment or call");
+            n.op = Op::discard;
+        }
+        need(";");
+        return n;
+    }
+    vector<Node> block(int level) {
+        if (level > 48) fail(peek().at, "E206", "block nesting exceeds 48");
+        vector<Node> nodes;
+        while (!eat("}")) {
+            if (peek().kind == Kind::end) fail(peek().at, "E200", "expected '}'");
+            nodes.push_back(statement(level));
+        }
+        return nodes;
+    }
+public:
+    explicit Parser(const vector<Token> &input) : tokens(input) {}
+    vector<Decl> program() {
+        vector<Decl> result;
+        while (peek().kind != Kind::end) {
+            bool agent = eat("agent");
+            if (!agent && !eat("fn")) fail(peek().at, "E200", "expected 'fn' or 'agent'");
+            Decl d{name()};
+            need("(");
+            if (!eat(")")) {
+                do {
+                    auto id = name();
+                    need(":");
+                    d.params.push_back({id, type()});
+                } while (eat(","));
+                need(")");
+            }
+            if (agent) {
+                if (d.params.size() != 1)
+                    fail(d.name.at, "E209", "an agent takes exactly one message parameter");
+                need("capacity");
+                d.capacity = number(size());
+            } else if (eat("->")) d.result = type();
+            need("{");
+            if (agent) {
+                while (peek().text == "state") d.states.push_back(binding(tokens[i++]));
+            }
+            d.body = block(0);
+            result.push_back(std::move(d));
+        }
+        return result;
+    }
+};
+
+vector<Decl> parse(const vector<Token> &tokens) { return Parser(tokens).program(); }
+}

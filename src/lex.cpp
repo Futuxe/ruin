@@ -35,7 +35,28 @@ string json(const string &value) {
     return out + '"';
 }
 
+// Strict UTF-8 (exclude surrogates, overlong encodings and embedded NUL).
+static void validate(const string &s) {
+    Site at;
+    for (size_t i = 0; i < s.size();) {
+        unsigned char c = s[i];
+        if (!c || (c == '\r' && s[i + 1] != '\n'))
+            fail(at, "E103", "use NUL-free UTF-8 and LF or CRLF line breaks");
+        size_t n = c < 128 ? 1 : c < 194 ? 0 : c < 224 ? 2 : c < 240 ? 3 : c <= 244 ? 4 : 0;
+        unsigned char next = s[i + 1];
+        if (!n || i + n > s.size() || (c == 224 && next < 160) || (c == 237 && next > 159) ||
+            (c == 240 && next < 144) || (c == 244 && next > 143))
+            fail(at, "E103", "invalid UTF-8 sequence");
+        for (size_t j = 1; j < n; ++j)
+            if ((s[i + j] & 192) != 128) fail(at, "E103", "invalid UTF-8 sequence");
+        i += n;
+        at.column += int(n);
+        if (c == '\n') { ++at.line; at.column = 1; }
+    }
+}
+
 vector<Token> lex(const string &s) {
+    validate(s);
     vector<Token> out;
     size_t i = 0;
     Site pos;
@@ -81,6 +102,7 @@ vector<Token> lex(const string &s) {
                 (c == '-' && s[i] == '>') || ((c == '&' || c == '|') && s[i] == c)) take();
             kind = Kind::symbol;
         }
+        if (out.size() == 250000) fail(at, "E104", "source exceeds 250000 tokens");
         out.push_back({kind, s.substr(first, i - first), at});
     }
     out.push_back({Kind::end, "", pos});

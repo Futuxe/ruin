@@ -1,0 +1,16 @@
+// A statically allocated pipeline. Each turn handles one message.
+agent scale(value: u64) capacity 4 {
+    send(total, value * 2);
+}
+
+agent total(value: u64) capacity 2 {
+    state sum: u64 = 0;
+    sum = sum + value;
+    print(sum);
+}
+
+fn main() {
+    send(scale, 12);
+    send(scale, 9);
+    assert(drain(4));
+}

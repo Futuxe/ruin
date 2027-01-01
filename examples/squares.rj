@@ -1,0 +1,13 @@
+fn square(n: u64) -> u64 {
+    return n * n;
+}
+
+fn main() {
+    buffer squares[8];
+    var i = 0;
+    while i < len(squares) {
+        squares[i] = square(i);
+        i = i + 1;
+    }
+    print(squares[7]);
+}

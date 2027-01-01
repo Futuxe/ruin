@@ -1,0 +1,46 @@
+#pragma once
+#include "syntax.hpp"
+#include <map>
+#include <set>
+
+namespace rj {
+struct Value { Type type; string code; };
+struct Binding { Value value; bool writable; uint64_t count = 0; };
+
+string ctype(Type type);
+string signature(const Decl &d);
+string scheduler(const vector<const Decl *> &agents, bool discard);
+string runtime(const string &file, bool machine, const std::set<string> &uses);
+
+// Name resolution, type checking and lowering share a walk. Code is buffered
+// until every declaration and the complete call graph have been checked.
+class Lower {
+    std::map<string, const Decl *> names;
+    vector<const Decl *> agents;
+    std::map<string, vector<Token>> calls;
+    vector<std::map<string, Binding>> scopes;
+    std::set<string> uses;
+    const Decl *current = nullptr;
+    string code;
+    int indent = 0, serial = 0;
+    uint64_t slots = 0;
+
+    void line(const string &text);
+    string site(const Token &t);
+    string trap(const Token &t, string id, string message);
+    Value temp(Type type, const string &rhs);
+    void bind(const Token &name, Binding binding);
+    Binding lookup(const Token &name);
+    Value literal(const Token &t);
+    Value expr(const Node &n);
+    string expect(const Node &n, Type type);
+    string element(const Node &n);
+    Value call(const Node &n);
+    Value agent_call(const Node &n);
+    bool statements(const vector<Node> &block, bool scoped = true);
+    void function(const Decl &d);
+    void check_graph();
+public:
+    string generate(const vector<Decl> &program, const string &file, bool machine);
+};
+}
