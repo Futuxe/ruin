@@ -8,6 +8,7 @@ import subprocess as sp
 ROOT = Path(__file__).resolve().parents[1]
 APPS = {
     "player": (["player"], ["gtk+-3.0", "gstreamer-1.0"]),
+    "relay-light": (["x11", "sqlite"], ["x11", "xft", "sqlite3"]),
     "relay": (["window", "sqlite"], ["gtk+-3.0", "sqlite3"]),
 }
 
@@ -32,7 +33,8 @@ def main():
     sources, packages = APPS[args.app]
     compiler = ROOT / ("ruin.exe" if os.name == "nt" else "ruin")
     (ROOT / "build").mkdir(exist_ok=True)
-    cmd = [compiler, "build", f"apps/{args.app}/main.rj", "--speed", "-o", f"build/{args.app}"]
+    folder = "relay" if args.app == "relay-light" else args.app
+    cmd = [compiler, "build", f"apps/{folder}/main.rj", "--speed", "-o", f"build/{args.app}"]
     for name in sources:
         cmd.extend(["--native", f"apps/native/{name}.c"])
     cmd.extend(flags(packages))

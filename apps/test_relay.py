@@ -5,11 +5,12 @@ from pathlib import Path
 import platform
 import sqlite3
 import statistics
+import sys
 import subprocess as sp
 import tempfile
 import time
 
-APP = Path(__file__).resolve().parents[1] / "build/relay"
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def xdo(*args):
@@ -26,11 +27,19 @@ def memory(pid):
     return int(next(line.split()[1] for line in fields if line.startswith("VmHWM:")))
 
 
-def run(database, exercise):
+def run(app, database, exercise):
     start = time.monotonic()
-    process = sp.Popen([APP, database])
+    process = sp.Popen([app, database])
     try:
-        window = xdo("search", "--sync", "--onlyvisible", "--name", "^Relay").splitlines()[0]
+        while True:
+            result = sp.run(["xdotool", "search", "--onlyvisible", "--name", "^Relay"],
+                            stdout=sp.PIPE, text=True, timeout=5)
+            if result.stdout.strip():
+                window = result.stdout.splitlines()[0]
+                break
+            if process.poll() is not None or time.monotonic() - start > 10:
+                raise RuntimeError("no Relay window")
+            time.sleep(.005)
         xdo("windowfocus", "--sync", window)
 
         def expect(channel, count):
@@ -79,17 +88,19 @@ def run(database, exercise):
 
 
 if __name__ == "__main__":
+    app = ROOT / "build" / ("relay-light" if "--light" in sys.argv else "relay")
     with tempfile.TemporaryDirectory() as work:
         db = Path(work) / "messages.db"
-        first = run(db, True)
+        first = run(app, db, True)
         with sqlite3.connect(db) as con:
             assert con.execute("SELECT room,body FROM relay ORDER BY id").fetchall() == [
                 (0, "first post"), (0, "quote's test"), (1, "test idea")]
         con.close()
-        samples = [run(db, False) for _ in range(5)]
+        samples = [run(app, db, False) for _ in range(5)]
         model = next(s.split(": ", 1)[-1] for s in Path("/proc/cpuinfo").read_text().splitlines()
                      if s.startswith("model name"))
-        print("RELAY", json.dumps(dict(cpu=model, platform=platform.platform(), binary_bytes=APP.stat().st_size,
+        print("RELAY", json.dumps(dict(cpu=model, platform=platform.platform(), binary_bytes=app.stat().st_size,
+              name=app.name, xft=sp.check_output(["pkg-config", "--modversion", "xft"], text=True).strip(),
               gtk=sp.check_output(["pkg-config", "--modversion", "gtk+-3.0"], text=True).strip(),
               sqlite=sqlite3.sqlite_version, clock_ticks=os.sysconf("SC_CLK_TCK"), interaction=first,
               samples=samples, medians={k: statistics.median(s[k] for s in samples) for k in first})))
