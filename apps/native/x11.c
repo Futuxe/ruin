@@ -21,6 +21,7 @@ static XftDraw *canvas;
 static Pixmap back;
 static int screen, w, h, scroll, scroll_max;
 static char room[64], names[3][64], note[192], rows[80][2049];
+static uint16_t scalars[80];
 static unsigned used;
 static char message[2049], query[513];
 static bool filtering;
@@ -54,6 +55,15 @@ static void field(int x, int y, int width, bool active, const char *s, const cha
     if (active) rect(ACCENT, x, y + 40, width, 2);
 }
 
+static void present(int x, int y, int width, int height) {
+    XCopyArea(d, back, window, gc, x, y, width, height, x, y);
+    XFlush(d);
+}
+
+static void composer(void) {
+    field(214, h - 65, w - 350, !filtering, message, "Write a message...");
+}
+
 static void paint(void) {
     rect(BG, 0, 0, w, h);
     rect(RAIL, 0, 0, 190, h);
@@ -75,33 +85,31 @@ static void paint(void) {
     int y = 80 - scroll, columns = (w - 278) / body->max_advance_width;
     if (columns < 1) columns = 1;
     for (unsigned i = 0; i < used; ++i) {
+        // Even an empty message occupies one line. Keep the exact scroll extent
+        // without walking the UTF-8 bytes of cards outside the viewport.
+        int lines = scalars[i] ? (scalars[i] + columns - 1) / columns : 1;
+        int top = y, card = 28 + lines * 22;
+        y += card + 8;
+        if (top + card <= 80 || top >= h - 114) continue;
+        rect(CARD, 214, top, w - 238, card);
         const char *s = rows[i];
-        int top = y;
-        rect(CARD, 214, y, w - 238, 14);
-        y += 14;
-        do {
+        for (int line = top + 14; line < top + card - 14 && line < h - 114; line += 22) {
             size_t n = prefix(s, columns);
-            if (y + 22 > 80 && y < h - 114) {
-                rect(CARD, 214, y, w - 238, 22);
-                XftDrawStringUtf8(canvas, &color[TEXT], body, 232, y + 15,
+            if (line + 22 > 80)
+                XftDrawStringUtf8(canvas, &color[TEXT], body, 232, line + 15,
                                   (const FcChar8 *)s, (int)n);
-            }
             s += n;
-            y += 22;
-        } while (*s);
-        rect(CARD, 214, y, w - 238, 14);
-        rect(ACCENT, 214, top, 2, y + 14 - top);
-        y += 22;
+        }
+        rect(ACCENT, 214, top, 2, card);
     }
     XftDrawSetClip(canvas, NULL);
     scroll_max = y + scroll - (h - 114);
     if (scroll_max < 0) scroll_max = 0;
     text(body, MUTED, 214, h - 86, note);
-    field(214, h - 65, w - 350, !filtering, message, "Write a message...");
+    composer();
     rect(ACCENT, w - 121, h - 65, 97, 42);
     text(body, INK, w - 90, h - 39, "Post");
-    XCopyArea(d, back, window, gc, 0, 0, w, h, 0, 0);
-    XFlush(d);
+    present(0, 0, w, h);
 }
 
 static void resize(int width, int height) {
@@ -178,6 +186,10 @@ void rj_native_clear_rows(void) { used = 0; scroll = 0; }
 
 bool rj_native_add_row(uint8_t *data, uint64_t cap, uint64_t n) {
     if (used == 80 || n > cap || n > 2048 || memchr(data, 0, n)) return false;
+    // Match prefix(): the first byte starts a group even for malformed input.
+    uint16_t count = n != 0;
+    for (size_t i = 1; i < n; ++i) count += (data[i] & 0xc0) != 0x80;
+    scalars[used] = count;
     memcpy(rows[used], data, n);
     rows[used++][n] = 0;
     return true;
@@ -196,21 +208,24 @@ void rj_native_reset_entry(void) {
     filtering = false;
 }
 
+// Non-negative results cross the Ruin event boundary.
+enum { UNCHANGED = -3, DRAFT = -2, REPAINT = -1 };
+
 static int keyboard(XKeyEvent *key) {
     KeySym sym = NoSymbol;
     Status status = 0;
     char data[64];
     int n = ic ? Xutf8LookupString(ic, key, data, sizeof data, &sym, &status)
                : XLookupString(key, data, sizeof data, &sym, NULL);
-    if (status == XBufferOverflow || n < 0 || (size_t)n > sizeof data) return -1;
+    if (status == XBufferOverflow || n < 0 || (size_t)n > sizeof data) return UNCHANGED;
     if (key->state & ControlMask) {
         if (sym == XK_q) return 0;
-        if (sym == XK_f) filtering = true;
+        if (sym == XK_f && !filtering) { filtering = true; return REPAINT; }
         if (sym >= XK_1 && sym <= XK_3) { filtering = false; return 3 + (int)(sym - XK_1); }
-        return -1;
+        return UNCHANGED;
     }
     if (sym == XK_Escape) { query[0] = 0; filtering = false; return 2; }
-    if (sym == XK_Tab) { filtering = !filtering; return -1; }
+    if (sym == XK_Tab) { filtering = !filtering; return REPAINT; }
     if (sym == XK_Return || sym == XK_KP_Enter) return filtering ? 2 : 1;
     char *s = filtering ? query : message;
     size_t size = strlen(s);
@@ -221,8 +236,8 @@ static int keyboard(XKeyEvent *key) {
                size + (size_t)n < (filtering ? sizeof query : sizeof message)) {
         memcpy(s + size, data, (size_t)n);
         s[size + n] = 0;
-    } else return -1;
-    return filtering ? 2 : -1;
+    } else return UNCHANGED;
+    return filtering ? 2 : DRAFT;
 }
 
 uint64_t rj_native_wait_event(void) {
@@ -231,18 +246,25 @@ uint64_t rj_native_wait_event(void) {
         XEvent e;
         XNextEvent(d, &e);
         if (XFilterEvent(&e, None)) continue;
-        int result = -1;
+        int result = REPAINT;
         switch (e.type) {
             case FocusIn: if (ic) XSetICFocus(ic); continue;
             case FocusOut: if (ic) XUnsetICFocus(ic); continue;
             case ClientMessage:
-                if ((Atom)e.xclient.data.l[0] == close_atom) result = 0;
+                if ((Atom)e.xclient.data.l[0] != close_atom) continue;
+                result = 0;
                 break;
-            case Expose: if (e.xexpose.count) continue; break;
-            case ConfigureNotify: resize(e.xconfigure.width, e.xconfigure.height); break;
+            case Expose:
+                if (!e.xexpose.count) present(0, 0, w, h);
+                continue;
+            case ConfigureNotify:
+                if (e.xconfigure.width == w && e.xconfigure.height == h) continue;
+                resize(e.xconfigure.width, e.xconfigure.height);
+                break;
             case KeyPress: result = keyboard(&e.xkey); break;
             case ButtonPress: {
                 int x = e.xbutton.x, y = e.xbutton.y;
+                int old_scroll = scroll;
                 if (e.xbutton.button == 4) scroll = scroll > 70 ? scroll - 70 : 0;
                 else if (e.xbutton.button == 5) scroll = scroll + 70 < scroll_max ? scroll + 70 : scroll_max;
                 else if (e.xbutton.button == 1) {
@@ -250,14 +272,22 @@ uint64_t rj_native_wait_event(void) {
                         filtering = false;
                         result = 3 + (y - 104) / 48;
                     } else if (y >= h - 65 && x >= w - 121) result = 1;
-                    else filtering = y < 75 && x > w - 313;
-                }
+                    else {
+                        bool search = y < 75 && x > w - 313;
+                        if (search == filtering) continue;
+                        filtering = search;
+                    }
+                } else continue;
+                if (e.xbutton.button != 1 && scroll == old_scroll) continue;
                 break;
             }
             default: continue;
         }
         if (result == 0) shutdown_ui();
         if (result >= 0) return (uint64_t)result;
-        paint();
+        if (result == DRAFT) {
+            composer();
+            present(214, h - 65, w - 350, 42);
+        } else if (result == REPAINT) paint();
     }
 }
