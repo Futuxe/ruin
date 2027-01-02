@@ -39,13 +39,15 @@ Launch the resulting binary directly. The `run` command rebuilds on every invoca
 
 | App | What runs | Try it |
 | --- | --- | --- |
-| [Relay](apps/relay/main.rj) | Local channels, posting, search and persistent SQLite history. Choose X11, GTK or an accelerated SDL window | `python3 apps/build.py relay-light` |
+| [Relay](apps/relay/main.rj) | Local channels, posting, search and persistent SQLite history. Choose X11, GTK or SDL with accelerated or software rendering | `python3 apps/build.py relay-light` |
 | [Tempo](apps/player/main.rj) | Local audio files, playlist navigation, pause, volume and automatic track changes with GStreamer | `python3 apps/build.py player` |
 | [Batch](apps/batch/main.rj) | Up to eight overlapping HTTP or HTTPS GETs with bounded responses | `python3 apps/build.py batch` |
 | [Stream](apps/stream/main.rj) | Nonblocking TCP with caller-owned buffers and bounded waits | `python3 apps/build.py stream` |
 | [Fetch](apps/fetch/main.rj) | Bounded HTTP and HTTPS GET with libcurl | `python3 apps/build.py fetch` |
 
 See the [app build guide](apps/README.md) for optional Linux packages, NixOS commands, controls and tests. The apps put policy in Ruin and platform calls in explicit C adapters. They use shared system libraries. None of these libraries are required for ordinary programs.
+
+For a low-memory X11 client, start with `relay-light`. If OpenGL runs on the CPU, try `SDL_RENDER_DRIVER=software ./build/relay-gpu`. The [Relay rendering comparison](bench/relay.md) covers typing, scrolling, idle memory, and what happens when you switch channels.
 
 Read the [desktop and scan measurements](bench/desktop.md) for startup, CPU, peak memory, binary sizes and tradeoffs. The older [Rust, Blood and C comparison](bench/performance.md) covers two arithmetic workloads.
 

@@ -1,5 +1,7 @@
 # Reproducing Ruin measurements
 
+See [Relay rendering](relay.md) for paired X11 and SDL measurements, saved draft checks and frame comparisons.
+
 See the [0.5.1 measurements](tuning.md) for small maps, agent memory, lexer allocations and multilingual source code.
 
 See the [0.5 report](features.md) for SIMD, allocation, thread reuse, TCP overlap, renderer costs and incremental builds.
