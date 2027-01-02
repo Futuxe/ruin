@@ -67,6 +67,22 @@ int main(void) {
     rj_native_clear_rows();
     paint();
     check_visible(0, 0);
+
+    // Reproduce a Ctrl+1 text echo, then a real press of the same digit.
+    strcpy(message, "draft");
+    SDL_Event shortcut = {.type = SDL_KEYDOWN};
+    shortcut.key.keysym = (SDL_Keysym){.sym = SDLK_1, .mod = KMOD_CTRL};
+    SDL_Event digit = {.type = SDL_TEXTINPUT};
+    strcpy(digit.text.text, "1");
+    assert(SDL_PushEvent(&shortcut) == 1);
+    assert(SDL_PushEvent(&digit) == 1);
+    shortcut.key.keysym.mod = 0;
+    assert(SDL_PushEvent(&shortcut) == 1);
+    assert(SDL_PushEvent(&digit) == 1);
+    shortcut.key.keysym.sym = SDLK_RETURN;
+    assert(SDL_PushEvent(&shortcut) == 1);
+    assert(rj_native_wait_event() == 3);
+    assert(rj_native_wait_event() == 1 && !strcmp(message, "draft1"));
     close_window();
     return 0;
 }

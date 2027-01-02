@@ -14,6 +14,9 @@ static TTF_Font *font;
 static int width, height, used, scroll, scroll_max;
 static char room[64], names[3][64], note[256], rows[80][PREVIEW+1], message[2049], query[513];
 static bool filtering, visible;
+// Some X11 input methods emit a text event for a channel shortcut. Its
+// keydown has already returned to Ruin when that event reaches this loop.
+static SDL_Keycode channel_key;
 
 enum { WHITE = 0xe9eff5, MUTED = 0x9caec2, TEAL = 0x65e5c4, INK = 0x10161f, PANEL = 0x1d2937 };
 static struct Label {
@@ -52,15 +55,20 @@ bool rj_native_open_window(const char *title) {
     if (!path) path = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf";
 #endif
     SDL_RendererInfo info;
+    const char *driver = SDL_GetHint(SDL_HINT_RENDER_DRIVER);
+    bool software = driver && SDL_strcasecmp(driver, "software") == 0;
+    Uint32 requested = software ? SDL_RENDERER_SOFTWARE : SDL_RENDERER_ACCELERATED;
+    // A window surface can otherwise load a 3D driver for presentation.
+    if (software) SDL_SetHint(SDL_HINT_FRAMEBUFFER_ACCELERATION, "0");
     if (SDL_Init(SDL_INIT_VIDEO) || TTF_Init() || !(font = TTF_OpenFont(path, 16))) goto error;
     window = SDL_CreateWindow(title, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
                               960, 620, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIDDEN);
     if (!window) goto error;
     SDL_SetWindowMinimumSize(window, 720, 460);
-    renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_ACCELERATED);
+    renderer = SDL_CreateRenderer(window, -1, requested);
     if (!renderer || SDL_GetRendererInfo(renderer, &info)) goto error;
-    if (!(info.flags & SDL_RENDERER_ACCELERATED)) {
-        SDL_SetError("The selected renderer does not support acceleration");
+    if (!(info.flags & requested)) {
+        SDL_SetError("The selected renderer does not support the requested mode");
         goto error;
     }
     fprintf(stderr, "Relay renderer %s\n", info.name);
@@ -219,11 +227,13 @@ void rj_native_reset_entry(void) {
 enum { UNCHANGED = -2, REPAINT = -1 };
 
 static int keydown(SDL_Keysym key) {
+    channel_key = 0;
     if (key.mod & (KMOD_CTRL | KMOD_GUI)) {
         if (key.sym == SDLK_q) return 0;
         if (key.sym == SDLK_f && !filtering) { filtering = true; return REPAINT; }
         if (key.sym >= SDLK_1 && key.sym <= SDLK_3) {
             filtering = false;
+            channel_key = key.sym;
             return 3 + (key.sym - SDLK_1);
         }
     } else if (key.sym == SDLK_ESCAPE) {
@@ -256,6 +266,7 @@ uint64_t rj_native_wait_event(void) {
         case SDL_QUIT: result = 0; break;
         case SDL_RENDER_DEVICE_RESET: discard(); break;
         case SDL_WINDOWEVENT:
+            if (e.window.event == SDL_WINDOWEVENT_FOCUS_LOST) channel_key = 0;
             if (e.window.event == SDL_WINDOWEVENT_CLOSE) result = 0;
             else if (e.window.event != SDL_WINDOWEVENT_EXPOSED &&
                      e.window.event != SDL_WINDOWEVENT_SIZE_CHANGED) continue;
@@ -264,7 +275,13 @@ uint64_t rj_native_wait_event(void) {
             result = keydown(e.key.keysym);
             if (result == UNCHANGED) continue;
             break;
+        case SDL_KEYUP:
+            if (e.key.keysym.sym == channel_key) channel_key = 0;
+            continue;
         case SDL_TEXTINPUT: {
+            SDL_Keycode shortcut = channel_key;
+            channel_key = 0;
+            if (shortcut && e.text.text[0] == shortcut && !e.text.text[1]) continue;
             char *s = filtering ? query : message;
             size_t n = strlen(s), extra = strlen(e.text.text);
             if (!extra || n + extra >= (filtering ? sizeof query : sizeof message)) continue;

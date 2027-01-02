@@ -16,6 +16,8 @@ python3 apps/build.py relay-light
 ./build/relay-light "$HOME/relay.db"
 ```
 
+The X11 adapter keeps one server-side back buffer. Editing a draft updates only the composer. It tracks message lengths to skip offscreen text when scrolling and copies the saved image when the window is exposed. Search and channel changes still load the results from SQLite.
+
 ### Accelerated SDL window
 
 On Debian or Ubuntu install `pkg-config libsdl2-dev libsdl2-ttf-dev libsqlite3-dev fonts-dejavu-core` and a graphics driver. On NixOS try `nix-shell -p gcc gnumake python3 pkg-config sqlite SDL2 SDL2_ttf fontconfig` and set `RUIN_FONT="$(fc-match -f '%{file}' sans)"` in the environment. Other systems can set `RUIN_FONT` to a readable TrueType font. Only the Linux SDL path has automated coverage. Packaging currently covers GTK and X11.
@@ -25,9 +27,17 @@ python3 apps/build.py relay-gpu
 ./build/relay-gpu "$HOME/relay.db"
 ```
 
-The [SDL adapter](native/sdl.c) requests an accelerated renderer and prints its driver to stderr. If initialization fails, check the font and graphics driver or build `relay-light`. SDL can report an accelerated API even when Mesa runs it on the CPU. The Linux workflow explicitly tests software OpenGL. Check the [display measurements](../bench/features.md) before choosing a backend.
+The [SDL adapter](native/sdl.c) requests an accelerated renderer by default and prints its driver to stderr. If initialization fails, check the font and graphics driver or build `relay-light`. SDL can report an accelerated API even when Mesa runs it on the CPU. The Linux workflow explicitly tests software OpenGL. Check the [display measurements](../bench/features.md) before choosing a backend.
 
-The window blocks for events while idle. It caches up to 32 row textures and ten interface labels. It clips single-line previews to 256 UTF-8 bytes and the available width. Editing shows the end of the field. Longer messages stay in SQLite. Input supports appending, code-point backspace, Tab to change focus and mouse-wheel scrolling. It has no clipboard, selection, full input method editor or accessibility bridge.
+For machines using software OpenGL, try SDL's CPU renderer with the same executable.
+
+```sh
+SDL_RENDER_DRIVER=software ./build/relay-gpu "$HOME/relay.db"
+```
+
+Check for `Relay renderer software` on stderr. In this mode Relay asks SDL to disable 3D framebuffer acceleration. An explicit `SDL_FRAMEBUFFER_ACCELERATION` environment setting takes priority. Leave `SDL_RENDER_DRIVER` unset to restore the accelerated default. The software renderer costs CPU for drawing, and blending may differ slightly. Measure on your own display before choosing.
+
+The window blocks for events while idle. It caches up to 32 visible row textures and ten interface labels. Overlapping rows keep their textures while scrolling. It releases hidden textures on the next paint, though the allocator and graphics driver may retain memory. The adapter stores at most 256 bytes per row preview, clipped at UTF-8 boundaries. It renders that preview into a temporary surface and uploads only the visible width. Editing shows the end of the field. Longer messages stay in SQLite. Input supports appending, code-point backspace, Tab to change focus and mouse-wheel scrolling. It has no clipboard, selection, full input method editor or accessibility bridge.
 
 ### GTK window
 
@@ -100,13 +110,20 @@ Successful 2xx responses are written to stdout as raw bytes. Redirects, embedded
 
 [build.py](build.py) invokes pkg-config for system include and library paths, then the local compiler with `--speed` and explicit [native flags](../docs/native.md). Add `--force` when replacing a previously built application. No download or package installation runs during the build.
 
-The [Linux workflow](../.github/workflows/apps.yml) installs the required packages on a disposable runner. For the UI tests install Xvfb, xauth, xdotool, libgl1-mesa-dri and the development packages for all three Relay configurations. Use a private virtual display because the tests send keyboard events.
+The [Linux workflow](../.github/workflows/apps.yml) installs the required packages on a disposable runner. For the UI tests install Xvfb, xauth, xdotool, x11-apps, libgl1-mesa-dri and the development packages for all three Relay configurations. Use a private virtual display because the tests send keyboard events.
 
 ```sh
 GDK_BACKEND=x11 xvfb-run -a python3 apps/test_relay.py
 xvfb-run -a python3 apps/test_relay.py --light
 SDL_VIDEODRIVER=x11 SDL_RENDER_DRIVER=opengl LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a python3 apps/test_relay.py --gpu
 GDK_BACKEND=x11 xvfb-run -a python3 apps/test_player.py
+```
+
+For the long-history rendering check, run the following after building both `relay-light` and `relay-gpu`. The optional `--before DIR` argument takes a directory of 0.5.1 binaries for paired measurements. The [Linux job](../.github/workflows/apps.yml) also runs the SDL texture lifecycle checks in `test_sdl.c`.
+
+```sh
+SDL_VIDEODRIVER=x11 SDL_RENDER_DRIVER=opengl LIBGL_ALWAYS_SOFTWARE=1 \
+  xvfb-run -a python3 -m bench.relay --software
 ```
 
 See [measurements and limitations](../bench/desktop.md) for memory, startup, CPU and file sizes. For platform-specific archive checks see the packaging section below.

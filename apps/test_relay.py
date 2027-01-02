@@ -76,6 +76,8 @@ def run(app, database, exercise):
             expect("Ideas", 1)
             xdo("key", "ctrl+1")
             expect("General", 2)
+            # Blank submit must not post a digit leaked from the shortcut.
+            xdo("key", "Return")
         time.sleep(.3)
         cpu = cpu_ms(process.pid)
         t = time.monotonic()

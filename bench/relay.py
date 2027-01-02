@@ -4,6 +4,7 @@ from contextlib import closing
 import ctypes
 import hashlib
 import json
+import os
 from pathlib import Path
 import platform
 import sqlite3
@@ -91,13 +92,15 @@ def run(app, db, check, messages=MESSAGES):
                 xdo("windowsize", "--sync", window, w, h)
                 settle(cpu)
                 frames[w] = frame(window)
-        xdo("key", "ctrl+2")
+        # Use the same channel clicks on both builds. Old SDL could insert a
+        # shortcut digit into the draft, which has a separate regression test.
+        xdo("mousemove", "--window", window, "68", "174", "click", "1")
         expect("Ideas", 0)
         settle(cpu)
         results.update(usage(p.pid, "empty"))
         if check:
             frames["empty"] = frame(window)
-        xdo("key", "ctrl+1")
+        xdo("mousemove", "--window", window, "68", "126", "click", "1")
         expect("General", len(messages))
         settle(cpu)
         xdo("key", "Return")
@@ -148,6 +151,7 @@ def compare(name, builds, repeats):
     for key, rows in samples.items():
         medians = {k: statistics.median(r[k] for r in rows) for k in rows[0]}
         print("RENDER", json.dumps(dict(app=name, build=key, frames=frames_by_build[key],
+              driver=os.environ.get("SDL_RENDER_DRIVER", "default") if name == "relay-gpu" else "x11",
               binary_bytes=(builds[key] / name).stat().st_size, medians=medians, samples=rows)), flush=True)
 
 
@@ -155,6 +159,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--before", type=Path, help="directory with reference executables")
     parser.add_argument("--repeats", type=int, default=5)
+    parser.add_argument("--software", action="store_true", help="also measure SDL software presentation")
     args = parser.parse_args()
     if args.repeats < 1:
         parser.error("repeats must be positive")
@@ -164,3 +169,8 @@ if __name__ == "__main__":
           next(l for l in Path("/proc/cpuinfo").read_text().splitlines() if l.startswith("model name")))
     for name in ("relay-light", "relay-gpu"):
         compare(name, builds, args.repeats)
+    if args.software:
+        # Same SDL binary, separately labelled. Driver-specific blending can
+        # round differently, so compare pixels only within each driver.
+        os.environ["SDL_RENDER_DRIVER"] = "software"
+        compare("relay-gpu", {"current": builds["current"]}, args.repeats)
