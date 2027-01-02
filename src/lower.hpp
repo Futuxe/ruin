@@ -14,6 +14,8 @@ struct Binding {
     string limit{};
     uint64_t max_count = UINT64_MAX; // array or list capacity in elements
     uint64_t max_value = UINT64_MAX; // inclusive upper bound for immutable u64
+    size_t storage = 0; // one-based index of a private list storage type
+    string item_type() const;
     string data() const;
 };
 
@@ -44,6 +46,9 @@ class Lower {
     std::map<string, uint64_t> max_payload;
     bool forwards = false;
     uint64_t unsigned_bound(const Node &value);
+    static unsigned unsigned_width(uint64_t bound);
+    vector<uint64_t> list_bounds;
+    void list_write(const Binding &list, const Node &value);
     unsigned payload_width(const Decl &agent) const;
     vector<string> cleanups;
     vector<size_t> loop_bases;

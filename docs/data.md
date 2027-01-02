@@ -57,6 +57,8 @@ Each ordinary list owns contiguous storage for scalar or struct values. Supply a
 
 Growth may move all elements and briefly require both allocations. On failure existing data and capacity survive. Push is amortized constant time for a fixed element type. Indexing and shrinking have constant bookkeeping cost. An element load copies the value. No reference into a list can escape. A list itself cannot be copied, passed to another function, returned or sent to an agent. The declaring block releases storage on normal exit, return, break or continue. A runtime trap terminates the process.
 
+With `--speed`, an ordinary `u64` list can store elements in 1, 2 or 4 bytes if every `push`, `try_push` and indexed assignment has a sufficiently small upper bound. Reads widen back to `u64`. A later write on any branch can widen the whole list. The compiler tracks literals, immutable aliases, range indices, bounded lengths, byte loads and remainder by a positive literal. It treats mutable or unknown values conservatively. A list used by `parallel_map` always has 8-byte elements. Arena layouts, growth in slots, error checks and evaluation order are unchanged. Lower byte requests may succeed where a larger allocation would fail.
+
 Use [resource reporting](cli.md#inspect-or-limit-storage) and `--max-list-bytes` to enforce a source-level ceiling. For small fixed scratch storage use a buffer or byte array. A program with no reachable lists emits no list allocator. See [playlist.rj](../examples/playlist.rj) for a list of records.
 
 ## Scoped arenas

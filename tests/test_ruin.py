@@ -278,6 +278,68 @@ class Ruin(unittest.TestCase):
         assert(b[0]&&!b[1]);list c:str capacity 1;push(c,"yes");print(c[0]);}"""
         self.assertEqual(self.output(src), "42\nyes\n")
 
+    def test_compact_list_widths(self):
+        values = [0, 255, 256, 65535, 65536, 4294967295, 4294967296, 2**64 - 1]
+        statements = []
+        for i, value in enumerate(values):
+            # All declarations reuse the same name in different scopes.
+            statements.append(f"""if true {{
+                list a:u64 capacity 1;
+                assert(try_reserve(a,1));push(a,0);
+                if argc()==0{{a[0]={value};}}
+                print(a[0]);print(a[0]+1);
+            }}""")
+        self.put("fn main(){" + "".join(statements) + "}")
+        emitted = self.cli("build", self.file, "--speed", "--emit-c").stdout
+        self.assertEqual(re.findall(rb"typedef uint(\d+)_t rj_item_", emitted),
+                         [b"8", b"8", b"16", b"16", b"32", b"32", b"64", b"64"])
+        self.assertNotIn(b"rj_item_", self.cli("build", self.file, "--emit-c").stdout)
+        expected = [n for x in values for n in (x, (x + 1) % (1 << 64))]
+        for opts in ([], ["--speed"]):
+            result = self.cli("run", self.file, *opts)
+            self.assertEqual(list(map(int, result.stdout.split())), expected)
+        self.assertEqual(json.loads(self.cli("check", self.file, "--resources").stdout)["list_bytes"], 64)
+        self.assertIn(b"E337", self.cli("build", self.file, "--speed", "--emit-c",
+                                        "--max-list-bytes", "63", status=1).stderr)
+
+    def test_compact_list_growth_and_fallbacks(self):
+        self.put("""fn expand(x:u64)->u64{return x+4294967296;}
+            fn main(){
+                list samples:u64 capacity 256;
+                for i in 0..256{let n=i;assert(try_push(samples,n));}
+                assert(!try_push(samples,0));assert(!try_reserve(samples,257));
+                for j in 0..len(samples){assert(samples[j]==j);}
+                clear(samples);assert(reserved(samples)==256);
+                bytes b[4];let count=read_into(b);
+                for k in 0..count{let c=b[k];push(samples,c);}
+                drop_last(samples);samples[0]=parse_u64(arg(0))%256;
+                for q in 0..len(samples){print(samples[q]);}
+                list eof:u64 capacity 1;push(eof,read_byte());print(eof[0]);
+                list changed:u64 capacity 2;push(changed,1);
+                var x=1;x=parse_u64(arg(0));assert(try_push(changed,x));print(changed[1]);
+                list mapped:u64 capacity 8;push(mapped,1);push(mapped,2);
+                parallel_map(mapped,2,expand);print(mapped[1]);
+            }""")
+        c = self.cli("build", self.file, "--speed", "--emit-c").stdout
+        self.assertEqual(re.findall(rb"typedef uint(\d+)_t rj_item_", c),
+                         [b"8", b"16", b"64", b"64"])
+        for opts in ([], ["--speed"]):
+            result = self.cli("run", self.file, *opts, "--", str(2**64-1), data=bytes([0,5,255,1]))
+            self.assertEqual(list(map(int, result.stdout.split())), [255,5,255,256,2**64-1,2**32+2])
+
+    def test_compact_list_traps(self):
+        for body, code in [
+            ("list x:u64 capacity 1;push(x,1);push(x,2);", "R112"),
+            ("list x:u64 capacity 1;push(x,1);x[1]=7%0;", "R101"),
+            ("list x:u64 capacity 1;push(x,7%0);", "R102"),
+            ("arena p[7];list x:u64 capacity 1 in p;push(x,1);", "R115"),
+        ]:
+            self.put("fn main(){" + body + "}")
+            normal = self.cli("run", self.file, "--json", status=4)
+            fast = self.cli("run", self.file, "--speed", "--json", status=4)
+            self.assertEqual(json.loads(fast.stderr)["code"], code)
+            self.assertEqual((normal.stdout, normal.stderr), (fast.stdout, fast.stderr))
+
     def test_list_cleanup(self):
         src = """struct Row{n:i64}
         fn get(n:u64)->Row{

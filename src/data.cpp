@@ -61,9 +61,19 @@ Value Lower::field(const Node &n) {
     fail(n.tok.at, "E335", base.type.name + " has no field '" + n.tok.text + "'");
 }
 
+string Binding::item_type() const {
+    return storage ? "rj_item_" + to_string(storage) : ctype(item);
+}
+
+void Lower::list_write(const Binding &list, const Node &value) {
+    if (!list.storage) return;
+    auto &bound = list_bounds[list.storage - 1];
+    if (bound != UINT64_MAX) bound = std::max(bound, unsigned_bound(value));
+}
+
 string Binding::data() const {
     if (value.type != Type::sequence) return value.code;
-    return "((" + ctype(item) + " *)" + value.code + ".data)";
+    return "((" + item_type() + " *)" + value.code + ".data)";
 }
 
 void Lower::declare_arena(const Node &n) {
@@ -90,7 +100,14 @@ void Lower::declare_list(const Node &n) {
     uses.insert("list");
     string id = "v_" + n.tok.text;
     string limit = "UINT64_C(" + to_string(count) + ")";
-    bind(n.tok, {{Type::sequence, id}, true, id + ".len", n.annotation, fixed ? "" : limit, count});
+    Binding list{{Type::sequence, id}, true, id + ".len", n.annotation, fixed ? "" : limit, count};
+    // Ordinary lists cannot escape their scope. Defer the physical width
+    // until every write has been checked. Arena layout remains explicit.
+    if (emitting && speed && !fixed && n.annotation == Type::number) {
+        list_bounds.push_back(0);
+        list.storage = list_bounds.size();
+    }
+    bind(n.tok, std::move(list));
     if (fixed) {
         auto &where = n.args[1].tok;
         auto pool = lookup(where).value;
@@ -129,6 +146,7 @@ Value Lower::list_call(const Node &n) {
         line("--" + b.count + ";");
     } else {
         string value = expect(n.args[1], push ? b.item : Type::number);
+        if (push) list_write(b, n.args[1]);
         // Only statement operations can decrease len. Array loads and lengths
         // are captured before any further argument can grow the list.
         string ok = "(" + b.count + " < " + id + ".cap)";
@@ -137,7 +155,7 @@ Value Lower::list_call(const Node &n) {
         } else {
             uses.insert("grow");
             string needed = push ? b.count + " + 1" : value;
-            string grow = "rj_grow(&" + id + ", " + needed + ", " + b.limit + ", sizeof(" + ctype(b.item) + "))";
+            string grow = "rj_grow(&" + id + ", " + needed + ", " + b.limit + ", sizeof(" + b.item_type() + "))";
             if (!push) return temp(Type::boolean, grow);
             ok = "(" + ok + " || (" + b.count + " < " + b.limit + " && " + grow + "))";
         }

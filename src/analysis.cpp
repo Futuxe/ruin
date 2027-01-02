@@ -53,8 +53,15 @@ uint64_t Lower::unsigned_bound(const Node &v) {
     }
     if (v.op == Op::index && lookup(v.tok).value.type == Type::bytes) return UINT8_MAX;
     if (v.op == Op::binary && v.tok.text == "%" && v.args[1].tok.kind == Kind::number)
-        return number(v.args[1].tok) - 1; // zero traps before the send
+        return number(v.args[1].tok) - 1; // zero traps before the value is used
     return UINT64_MAX;
+}
+
+unsigned Lower::unsigned_width(uint64_t bound) {
+    if (bound <= UINT8_MAX) return 1;
+    if (bound <= UINT16_MAX) return 2;
+    if (bound <= UINT32_MAX) return 4;
+    return 8;
 }
 
 unsigned Lower::payload_width(const Decl &a) const {
@@ -62,11 +69,7 @@ unsigned Lower::payload_width(const Decl &a) const {
     if (!reads_payload.count(a.name.text) || it == max_payload.end()) return 0;
     switch (a.params[0].type.tag) {
         case Type::record: return width(a.params[0].type);
-        case Type::number:
-            if (it->second <= UINT8_MAX) return 1;
-            if (it->second <= UINT16_MAX) return 2;
-            if (it->second <= UINT32_MAX) return 4;
-            return 8;
+        case Type::number: return unsigned_width(it->second);
         case Type::boolean: return 1;
         case Type::str: return sizeof(const char *);
         default: return 8;

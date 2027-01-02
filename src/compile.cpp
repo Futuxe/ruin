@@ -192,7 +192,7 @@ bool Lower::statements(const vector<Node> &block, bool scoped) {
                 fail(t.at, "E304", "expected " + type_name(n.annotation) + ", got " + type_name(v.type));
             string id = "v_" + t.text;
             Binding binding{{v.type, id}, n.args[0].tok.text != "let"};
-            if (has_agents && !binding.writable && v.type == Type::number)
+            if ((has_agents || (speed && emitting)) && !binding.writable && v.type == Type::number)
                 binding.max_value = unsigned_bound(n.args[1]);
             bind(t, std::move(binding));
             line(string(state ? "static " : "") + ctype(v.type) + " " + id + " = " + v.code + ";");
@@ -224,8 +224,10 @@ bool Lower::statements(const vector<Node> &block, bool scoped) {
         }
         case Op::store: {
             auto dest = element(n);
-            auto value = expect(n.args[1], lookup(t).item);
-            if (lookup(t).value.type == Type::bytes)
+            auto b = lookup(t);
+            auto value = expect(n.args[1], b.item);
+            list_write(b, n.args[1]);
+            if (b.value.type == Type::bytes)
                 line("if (" + value + " > 255) " + trap(t, "R106", "byte must fit in 0..255"));
             line(dest + " = " + value + ";");
             break;
@@ -278,7 +280,7 @@ bool Lower::statements(const vector<Node> &block, bool scoped) {
             string id = "v_" + t.text;
             scopes.emplace_back();
             Binding index{{start.type, id}, false};
-            if (has_agents && start.type == Type::number) {
+            if ((has_agents || (speed && emitting)) && start.type == Type::number) {
                 // The end is captured once and excluded. An empty range or
                 // unknown end needs no narrowing to prove the loop correct.
                 auto limit = unsigned_bound(n.args[1]);
@@ -441,6 +443,11 @@ Compilation Lower::generate(const Declarations &program, const vector<string> &f
     line("return 0;");
     --indent;
     line("}");
+    // One typedef per optimized declaration allows later writes (including
+    // those on other branches) to widen all accesses without a second pass.
+    for (size_t i = 0; i < list_bounds.size(); ++i)
+        prototypes += "typedef uint" + to_string(8 * unsigned_width(list_bounds[i])) +
+                      "_t rj_item_" + to_string(i + 1) + ";\n";
     result.code = runtime(files, machine, uses) + media_runtime(uses, speed) + prototypes + "\n";
     result.threaded = !kernels.empty();
     if (result.threaded) result.code += parallel_runtime();

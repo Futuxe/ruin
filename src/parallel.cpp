@@ -56,6 +56,8 @@ Value Lower::parallel_map(const Node &n) {
     auto b = lookup(data.tok);
     if (b.value.type != Type::buffer && !(b.value.type == Type::sequence && b.item == Type::number))
         fail(data.tok.at, "E326", "parallel_map requires a buffer or u64 list");
+    // Map kernels write arbitrary u64 values through a uint64_t pointer.
+    if (b.storage) list_bounds[b.storage - 1] = UINT64_MAX;
     auto workers = temp(Type::number, expect(n.args[1], Type::number)).code;
     auto &fn = n.args[2];
     auto &name = fn.tok.text;
