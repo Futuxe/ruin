@@ -12,6 +12,7 @@ struct Binding {
     string count{};
     Type item = Type::number;
     string limit{};
+    uint64_t max_count = UINT64_MAX;
     string data() const;
 };
 

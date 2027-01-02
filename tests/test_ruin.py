@@ -459,9 +459,67 @@ class Ruin(unittest.TestCase):
         ]:
             self.error("fn main(){"+body+"}", code, code.startswith("R"))
 
+    def test_small_map_scheduling(self):
+        src = """fn adjust(x:u64)->u64{return x*17+3;}
+            fn workers()->u64{write("!");return parse_u64(arg(0));}
+            fn borrowed(data:buffer){parallel_map(data,workers(),adjust);}
+            fn main(){
+                list empty:u64 capacity 1;parallel_map(empty,workers(),adjust);
+                buffer data[4096];data[4095]=18446744073709551615;
+                borrowed(data);print(data[4095]);
+                arena scratch[8];list xs:u64 capacity 1 in scratch;
+                push(xs,2);parallel_map(xs,workers(),adjust);print(xs[0]);
+            }"""
+        self.put(src)
+        for opts in ([], ["--speed"], ["--speed", "--reuse-workers"]):
+            p = self.cli("run", self.file, *opts, "--", "4")
+            self.assertEqual(p.stdout.splitlines(), [b"!!18446744073709551602", b"!37"])
+            c = self.cli("build", self.file, "--emit-c", *opts).stdout
+            self.assertEqual(b"rj_map(" in c, "--speed" not in opts)
+            if "--speed" in opts:
+                for word in (b"pthread", b"rj_shutdown", b"beginthreadex"):
+                    self.assertNotIn(word, c)
+        for count in ("0", "33", "18446744073709551615"):
+            p = self.cli("run", self.file, "--speed", "--", count, status=4)
+            self.assertEqual(p.stdout, b"!")
+            self.assertIn(b"R113", p.stderr)
+
+    def test_map_dispatch_boundary(self):
+        src = """fn adjust(x:u64)->u64{return x*17+3;}
+            fn main(){
+                list xs:u64 capacity 4100;
+                for i in 0..4100{
+                    push(xs,i);
+                    if len(xs)>=4095{parallel_map(xs,4,adjust);}
+                }
+                for i in 0..4100{
+                    var x=i;
+                    var start=i;
+                    if i<4094{start=4094;}
+                    for k in start..4100{x=x*17+3;}
+                    assert(xs[i]==x);
+                }
+                print(xs[4096]);
+            }"""
+        self.put(src)
+        normal = self.cli("run", self.file).stdout
+        for opts in (["--speed"], ["--speed", "--reuse-workers"]):
+            self.assertEqual(self.cli("run", self.file, *opts).stdout, normal)
+            c = self.cli("build", self.file, "--emit-c", *opts).stdout
+            self.assertIn(b"rj_map(", c)
+            self.assertIn(b"<= 4096 ? 1u", c)
+        for body in ("return x/3;", "return x+x+x+x;", "var y=x;for i in 0..x{y=y+1;}return y;"):
+            self.put("fn f(x:u64)->u64{" + body + "}fn main(){buffer b[8];parallel_map(b,4,f);}")
+            self.assertIn(b"rj_map(", self.cli("build", self.file, "--speed", "--emit-c").stdout)
+            self.put(self.file.read_text().replace("b,4,f", "b,1,f"))
+            self.assertNotIn(b"rj_map(", self.cli("build", self.file, "--speed", "--emit-c").stdout)
+        self.error("fn main(){buffer b[1];parallel_map(b,2,f);}fn f(x:u64)->u64{return;}", "E311")
+
     def test_worker_reuse(self):
-        src = """fn inc(n:u64)->u64{return n+1;}
-        fn double(n:u64)->u64{return n*2;}
+        # Multiple statements keep both kernels eligible for worker dispatch
+        # under --speed even on the short, varying batches in this test.
+        src = """fn inc(n:u64)->u64{let next=n+1;return next;}
+        fn double(n:u64)->u64{let twice=n*2;return twice;}
         fn main(){
             arena scratch[400];buffer b[19];
             for round in 0..100{
@@ -1014,7 +1072,7 @@ class Ruin(unittest.TestCase):
         self.assertEqual(bad.read_bytes(), b"fn main(")
 
     def test_cli_errors(self):
-        self.assertIn(b"0.5.0", self.cli("--version").stdout)
+        self.assertIn(b"0.5.1", self.cli("--version").stdout)
         self.assertIn(b"build", self.cli("--help").stdout)
         for args in [("build",), ("fmt", "x.rj", "--check", "--write"), ("check", "x.c"),
                      ("run", "-o", "x"), ("unknown",), ("build", "x.rj", "-o")]:

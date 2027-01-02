@@ -2,6 +2,24 @@
 
 namespace rj {
 namespace {
+// A map over at most one local buffer of cheap arithmetic can cost more to
+// schedule than to execute. Keep the rule independent of host timing and CPU
+// count. A single return with at most two levels excludes loops and division.
+constexpr uint64_t inline_items = 4096;
+static_assert(max_local_buffer_bytes / sizeof(uint64_t) <= inline_items);
+
+bool cheap_expression(const Node &n, unsigned depth) {
+    if (n.op == Op::value) return true;
+    if (!depth || n.op != Op::binary ||
+        (n.tok.text != "+" && n.tok.text != "-" && n.tok.text != "*")) return false;
+    return cheap_expression(n.args[0], depth - 1) && cheap_expression(n.args[1], depth - 1);
+}
+
+bool cheap_kernel(const Decl &d) {
+    return d.body.size() == 1 && d.body[0].op == Op::result &&
+           d.body[0].args.size() == 1 && cheap_expression(d.body[0].args[0], 2);
+}
+
 // Kernels are also checked normally as functions. This whitelist additionally
 // excludes shared state, foreign calls, runtime traps and unbounded loops.
 void validate_kernel(const vector<Node> &block) {
@@ -48,10 +66,23 @@ Value Lower::parallel_map(const Node &n) {
         fail(fn.tok.at, "E338", "expected a local fn kernel(x: u64) -> u64");
     if (validated.insert(name).second) validate_kernel(it->second->body);
     usage[current->name.text].calls.push_back(fn.tok);
-    if (emitting) kernels.insert(name);
+    if (!emitting) return {Type::unit, ""};
     line("if (" + workers + " < 1 || " + workers + " > 32) " +
          trap(n.args[1].tok, "R113", "parallel_map workers must be in 1..32"));
-    line("rj_map(" + b.data() + ", " + b.count + ", (unsigned)" + workers + ", map_" + name +
+    // A worker expression can have effects and must still run once, even
+    // when the map is empty or no threads will be emitted.
+    bool cheap = speed && cheap_kernel(*it->second);
+    bool one = n.args[1].tok.kind == Kind::number && number(n.args[1].tok) == 1;
+    if ((speed && one) || (cheap && (b.value.type == Type::buffer || b.max_count <= inline_items))) {
+        string item = b.data() + "[rj_i]";
+        line("for (uint64_t rj_i = 0; rj_i < " + b.count + "; ++rj_i)");
+        line("    " + item + " = f_" + name + "(" + item + ");");
+        return {Type::unit, ""};
+    }
+    kernels.insert(name);
+    string requested = "(unsigned)" + workers;
+    if (cheap) requested = b.count + " <= " + to_string(inline_items) + " ? 1u : " + requested;
+    line("rj_map(" + b.data() + ", " + b.count + ", " + requested + ", map_" + name +
          ", " + site(n.tok) + ");");
     return {Type::unit, ""};
 }

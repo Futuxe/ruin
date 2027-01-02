@@ -71,10 +71,20 @@ def workers(tmp):
         fn main(){buffer b[2048];let rounds=parse_u64(arg(0));
             for i in 0..rounds{parallel_map(b,4,inc);}
             var sum=0;for i in 0..len(b){sum=sum+b[i];}print(sum);}""")
-    for mode, flags in (("fresh", []), ("pool", ["--reuse-workers"])):
-        binary = tmp / mode
-        sp.run([RUIN, "build", src, "--speed", *flags, "-o", binary], check=True)
-        yield "maps/"+mode, [binary,"200"], b"", b"409600\n"
+    # Speed builds can run the short kernel on the caller. Keep the original
+    # workload and add a real threaded case for the worker reuse comparison.
+    small = src.read_text()
+    threaded = small.replace("return x+1;", "var y=x;for j in 0..8{y=(y*33+j)%65537;}return y;")
+    x = 0
+    for _ in range(200):
+        for j in range(8):
+            x = (x*33+j) % 65537
+    for label, code, expected in (("small", small, 200), ("threaded", threaded, x)):
+        src.write_text(code)
+        for mode, flags in (("default", []), ("reuse", ["--reuse-workers"])):
+            binary = tmp / (label+mode)
+            sp.run([RUIN, "build", src, "--speed", *flags, "-o", binary], check=True)
+            yield "maps/"+label+"/"+mode, [binary, "200"], b"", f"{expected*2048}\n".encode()
 
 
 def measure(tmp, cases):

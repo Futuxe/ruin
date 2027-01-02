@@ -90,7 +90,7 @@ void Lower::declare_list(const Node &n) {
     uses.insert("list");
     string id = "v_" + n.tok.text;
     string limit = "UINT64_C(" + to_string(count) + ")";
-    bind(n.tok, {{Type::sequence, id}, true, id + ".len", n.annotation, fixed ? "" : limit});
+    bind(n.tok, {{Type::sequence, id}, true, id + ".len", n.annotation, fixed ? "" : limit, count});
     if (fixed) {
         auto &where = n.args[1].tok;
         auto pool = lookup(where).value;

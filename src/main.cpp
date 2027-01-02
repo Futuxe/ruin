@@ -5,7 +5,7 @@
 #include <random>
 
 namespace rj {
-static constexpr const char *usage = R"(Ruin 0.5.0
+static constexpr const char *usage = R"(Ruin 0.5.1
   ruin check FILE.rj [--resources] [--json]
   ruin build FILE.rj [-o PATH] [--size | --speed] [--force] [--emit-c] [--json]
   ruin run FILE.rj [--size | --speed] [--json] [-- ARGS...]
@@ -294,7 +294,7 @@ static int incremental(Options &o) {
 
 int main(int argc, char **argv) {
     if (argc == 2 && std::string(argv[1]) == "--help") { std::cout << rj::usage; return 0; }
-    if (argc == 2 && std::string(argv[1]) == "--version") { std::cout << "ruin 0.5.0\n"; return 0; }
+    if (argc == 2 && std::string(argv[1]) == "--version") { std::cout << "ruin 0.5.1\n"; return 0; }
     rj::Options options;
     try {
         rj::parse_args(options, argc, argv);

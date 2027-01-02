@@ -1,4 +1,4 @@
-# Ruin 0.5.0
+# Ruin 0.5.1
 
 Ruin is an experimental, statically typed language for native programs with optional C library integration. Put a program in a `.rj` file, check it locally, then compile it with a C11 toolchain. The executable runs without Ruin installed.
 
@@ -49,7 +49,11 @@ See the [app build guide](apps/README.md) for optional Linux packages, NixOS com
 
 Read the [desktop and scan measurements](bench/desktop.md) for startup, CPU, peak memory, binary sizes and tradeoffs. The older [Rust, Blood and C comparison](bench/performance.md) covers two arithmetic workloads.
 
-## What's new in 0.5
+## What's new in 0.5.1
+
+- `--speed` keeps [short arithmetic maps](docs/data.md#parallel-processing) on the caller. Rebuild applications to pick up the scheduling change.
+
+## Introduced in 0.5
 
 - Process byte images, ASCII text and signed PCM16 audio in place with [checked bulk operations](docs/language.md#builtins). `--speed` enables target-specific vector code where supported.
 - Allocate a scratch region once and reuse it across batches with [scoped arenas](docs/data.md#scoped-arenas). Try `./ruin run examples/arena.rj`.
