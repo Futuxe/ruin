@@ -66,6 +66,8 @@ jobs:
           SDL_RENDER_DRIVER: opengl
           LIBGL_ALWAYS_SOFTWARE: "1"
         run: |
+          gcc -std=c11 -O2 -Wall -Wextra -Werror apps/test_sdl.c $(pkg-config --cflags --libs sdl2 SDL2_ttf) -o build/test_sdl
+          xvfb-run -a build/test_sdl
           mkdir -p build/relay-old
           git archive e49ef706df5206ba77294b435ec8d4e41c11c6a3 apps | tar -xf - -C build/relay-old
           cp ruin build/relay-old/

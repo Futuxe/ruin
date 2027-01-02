@@ -7,26 +7,28 @@
 #include <stdlib.h>
 #include <string.h>
 
+enum { ROWS = 32, FIXED = 10, PREVIEW = 256 };
 static SDL_Window *window;
 static SDL_Renderer *renderer;
 static TTF_Font *font;
 static int width, height, used, scroll;
-static char room[64], names[3][64], note[256], rows[80][2049], message[2049], query[513];
+static char room[64], names[3][64], note[256], rows[80][PREVIEW+1], message[2049], query[513];
 static bool filtering, visible;
 
 enum { WHITE = 0xe9eff5, MUTED = 0x9caec2, TEAL = 0x65e5c4, INK = 0x10161f, PANEL = 0x1d2937 };
-enum { ROWS = 32, FIXED = 10, PREVIEW = 256 };
 static struct Label {
     SDL_Texture *texture;
     char text[PREVIEW+1];
-    int color, w, h;
+    int color, w, h, limit;
 } cache[FIXED + ROWS];
 
+static void release(struct Label *p) {
+    if (p->texture) SDL_DestroyTexture(p->texture);
+    p->texture = NULL;
+}
+
 static void discard(void) {
-    for (size_t i = 0; i < FIXED + ROWS; ++i) {
-        if (cache[i].texture) SDL_DestroyTexture(cache[i].texture);
-        cache[i].texture = NULL;
-    }
+    for (size_t i = 0; i < FIXED + ROWS; ++i) release(&cache[i]);
 }
 
 static void close_window(void) {
@@ -76,39 +78,54 @@ static void box(int x, int y, int w, int h, int color) {
     SDL_RenderFillRect(renderer, &rect);
 }
 
+// Upload only visible pixels. The temporary view borrows the rendered line,
+// including its original pitch. Keep the final pixels for a scrolling editor.
+static SDL_Texture *upload(SDL_Surface *s, int width, bool tail) {
+    if (s->w <= width) return SDL_CreateTextureFromSurface(renderer, s);
+    if (SDL_LockSurface(s) < 0) return NULL;
+    int x = tail ? s->w - width : 0;
+    uint8_t *start = (uint8_t *)s->pixels + (size_t)x * s->format->BytesPerPixel;
+    SDL_Surface *view = SDL_CreateRGBSurfaceWithFormatFrom(start, width, s->h,
+        s->format->BitsPerPixel, s->pitch, s->format->format);
+    SDL_Texture *texture = view ? SDL_CreateTextureFromSurface(renderer, view) : NULL;
+    SDL_FreeSurface(view);
+    SDL_UnlockSurface(s);
+    return texture;
+}
+
 // Reuse unchanged glyph textures. Clip a bounded UTF-8 preview per visible
 // line and keep the end of the active editor in view.
 static void label(int slot, int x, int y, int w, const char *text, int color, bool tail) {
-    if (!*text || w < 1) return;
+    struct Label *p = &cache[slot];
+    if (!*text || w < 1) {
+        release(p);
+        return;
+    }
     size_t n = strlen(text);
     if (n > PREVIEW && tail) {
         text += n - PREVIEW;
         while ((*text & 0xc0) == 0x80) ++text;
         n = strlen(text);
-    } else if (n > PREVIEW) {
-        n = PREVIEW;
-        while (n && (text[n] & 0xc0) == 0x80) --n;
     }
-    struct Label *p = &cache[slot];
-    if (!p->texture || p->color != color || strlen(p->text) != n || memcmp(text, p->text, n)) {
-        if (p->texture) SDL_DestroyTexture(p->texture);
-        p->texture = NULL;
+    // Non-editor sources are bounded at ingestion.
+    if (!p->texture || p->limit != w || p->color != color || strcmp(text, p->text)) {
+        release(p);
+        if (n > PREVIEW) return;
+        p->limit = w;
         memcpy(p->text, text, n);
         p->text[n] = 0;
         p->color = color;
         SDL_Color rgb = {color >> 16, (color >> 8) & 255, color & 255, 255};
         SDL_Surface *s = TTF_RenderUTF8_Blended(font, p->text, rgb);
         if (!s) return;
-        p->w = s->w;
+        p->w = s->w < w ? s->w : w;
         p->h = s->h;
-        p->texture = SDL_CreateTextureFromSurface(renderer, s);
+        p->texture = upload(s, w, tail);
         SDL_FreeSurface(s);
         if (!p->texture) return;
     }
-    int drawn = p->w < w ? p->w : w;
-    SDL_Rect src = {tail ? p->w - drawn : 0, 0, drawn, p->h};
-    SDL_Rect dst = {x, y - p->h/2, drawn, p->h};
-    SDL_RenderCopy(renderer, p->texture, &src, &dst);
+    SDL_Rect dst = {x, y - p->h/2, p->w, p->h};
+    SDL_RenderCopy(renderer, p->texture, NULL, &dst);
 }
 
 static void paint(void) {
@@ -136,9 +153,16 @@ static void paint(void) {
     label(5, 212, 36, w-510, heading, WHITE, false);
     box(w-282, 16, 258, 40, PANEL);
     label(6, w-270, 36, 234, *query ? query : "Search messages", *query ? WHITE : MUTED, true);
-    for (int i = 0; i < lines && scroll+i < used; ++i) {
+    // A row keeps its slot when its position in the viewport changes.
+    // The visible range has at most ROWS entries, so no two slots alias.
+    for (int i = 0; i < ROWS; ++i) {
+        int row = scroll + i, slot = FIXED + row % ROWS;
+        if (i >= lines || row >= used) {
+            release(&cache[slot]);
+            continue;
+        }
         box(212, 74+i*42, 3, 28, 0x345465);
-        label(FIXED+i, 228, 88+i*42, w-252, rows[scroll+i], WHITE, false);
+        label(slot, 228, 88+i*42, w-252, rows[row], WHITE, false);
     }
     label(7, 212, h-90, w-236, note, MUTED, false);
     box(212, h-68, w-336, 46, PANEL);
@@ -166,6 +190,11 @@ void rj_native_clear_rows(void) { used = 0; scroll = 0; }
 
 bool rj_native_add_row(uint8_t *data, uint64_t cap, uint64_t n) {
     if (used == 80 || n > cap || n > 2048 || memchr(data, 0, n)) return false;
+    // Validate the entire input above, then retain only the single-line preview.
+    if (n > PREVIEW) {
+        n = PREVIEW;
+        while (n && (data[n] & 0xc0) == 0x80) --n;
+    }
     memcpy(rows[used], data, n);
     rows[used++][n] = 0;
     return true;
