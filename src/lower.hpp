@@ -12,7 +12,8 @@ struct Binding {
     string count{};
     Type item = Type::number;
     string limit{};
-    uint64_t max_count = UINT64_MAX;
+    uint64_t max_count = UINT64_MAX; // array or list capacity in elements
+    uint64_t max_value = UINT64_MAX; // inclusive upper bound for immutable u64
     string data() const;
 };
 

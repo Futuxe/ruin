@@ -52,7 +52,7 @@ Value Lower::temp(Type type, const string &rhs) {
 void Lower::bind(const Token &name, Binding binding) {
     for (const auto &scope : scopes)
         if (scope.count(name.text)) fail(name.at, "E301", "duplicate binding '" + name.text + "'");
-    scopes.back().emplace(name.text, binding);
+    scopes.back().emplace(name.text, std::move(binding));
 }
 Binding Lower::lookup(const Token &name) {
     for (auto it = scopes.rbegin(); it != scopes.rend(); ++it) {
@@ -191,7 +191,10 @@ bool Lower::statements(const vector<Node> &block, bool scoped) {
             if (n.annotation != Type::unit && n.annotation != v.type)
                 fail(t.at, "E304", "expected " + type_name(n.annotation) + ", got " + type_name(v.type));
             string id = "v_" + t.text;
-            bind(t, {{v.type, id}, n.args[0].tok.text != "let"});
+            Binding binding{{v.type, id}, n.args[0].tok.text != "let"};
+            if (has_agents && !binding.writable && v.type == Type::number)
+                binding.max_value = unsigned_bound(n.args[1]);
+            bind(t, std::move(binding));
             line(string(state ? "static " : "") + ctype(v.type) + " " + id + " = " + v.code + ";");
             break;
         }
@@ -205,7 +208,9 @@ bool Lower::statements(const vector<Node> &block, bool scoped) {
                 fail(t.at, "E308", "exceeds 32768 local buffer bytes per function");
             local_bytes += count * width;
             string id = "v_" + t.text;
-            bind(t, {{n.annotation, id}, true, "UINT64_C(" + to_string(count) + ")"});
+            Binding binding{{n.annotation, id}, true, "UINT64_C(" + to_string(count) + ")"};
+            binding.max_count = count;
+            bind(t, std::move(binding));
             line(string(bytes ? "uint8_t " : "uint64_t ") + id + "[" + to_string(count) + "] = {0};");
             break;
         }
@@ -272,7 +277,14 @@ bool Lower::statements(const vector<Node> &block, bool scoped) {
             auto end = temp(start.type, expect(n.args[1], start.type));
             string id = "v_" + t.text;
             scopes.emplace_back();
-            bind(t, {{start.type, id}, false});
+            Binding index{{start.type, id}, false};
+            if (has_agents && start.type == Type::number) {
+                // The end is captured once and excluded. An empty range or
+                // unknown end needs no narrowing to prove the loop correct.
+                auto limit = unsigned_bound(n.args[1]);
+                if (limit && limit != UINT64_MAX) index.max_value = limit - 1;
+            }
+            bind(t, std::move(index));
             size_t mark = code.size();
             Range plan;
             auto *outer = range;

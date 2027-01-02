@@ -977,6 +977,68 @@ class Ruin(unittest.TestCase):
         self.assertEqual(self.output("""agent a(n:str) capacity 3 {print(len(n));}
             fn main(){send(a,"abc");assert(drain(1));}"""), "3\n")
 
+    def test_mailbox_follows_immutable_bounds(self):
+        for end, width in ((256, 1), (257, 2), (65536, 2), (65537, 4),
+                           (4294967296, 4), (4294967297, 8), (2**64 - 1, 8)):
+            with self.subTest(end=end):
+                self.put(f"""agent sink(n:u64) capacity 2{{print(n);}}
+                    fn main(){{
+                        let stop={end};
+                        for i in {end-1}..stop{{
+                            let j=i;let k=j;assert(try_send(sink,k));
+                        }}
+                        assert(drain(2));
+                    }}""")
+                report = json.loads(self.cli("check", self.file, "--resources").stdout)
+                self.assertEqual(report["payload_bytes"], 2 * width)
+                for opts in ([], ["--speed"]):
+                    result = self.cli("run", self.file, *opts)
+                    self.assertEqual(result.stdout.strip(), str(end-1).encode())
+
+    def test_mailbox_byte_aliases_and_lengths(self):
+        src = """agent value(x:u64) capacity 3{print(x);}
+            agent size(n:u64) capacity 2{print(n);}
+            fn main(){
+                bytes page[256];
+                let end=read_into(page);
+                let last=page[255];page[255]=0;
+                let sample=last;send(value,sample);
+                for i in 255..end{send(value,i);}
+                list xs:u64 capacity 255;let n=len(xs);send(value,n);
+                let eof=read_byte();send(size,eof);send(size,len(page));
+                assert(drain(5));
+            }"""
+        self.put(src)
+        report = json.loads(self.cli("check", self.file, "--resources").stdout)
+        self.assertEqual(report["payload_bytes"], 3 + 2*2)
+        for opts in ([], ["--speed"]):
+            result = self.cli("run", self.file, *opts, data=bytes(range(256)))
+            self.assertEqual(result.stdout.splitlines(), [b"255", b"256", b"255", b"256", b"0"])
+
+    def test_mailbox_keeps_unproven_values_wide(self):
+        src = """agent a(n:u64) capacity 2{print(n);}
+            fn main(){let small=17%256;send(a,small);BODY assert(drain(2));}"""
+        cases = [
+            ("var x=2;x=0-1;let y=x;assert(try_send(a,y));", 2**64-1),
+            ("let x=0;let y=x-1;send(a,y);", 2**64-1),
+            ("let n=parse_u64(arg(0));for i in 4294967296..n{send(a,i);}", 2**32),
+            ("buffer values[1];values[0]=4294967296;let x=values[0];send(a,x);", 2**32),
+            ("let x=4294967296;assert(try_send(a,x));", 2**32),
+        ]
+        for body, expected in cases:
+            with self.subTest(body=body):
+                self.put(src.replace("BODY", body))
+                report = json.loads(self.cli("check", self.file, "--resources").stdout)
+                self.assertEqual(report["payload_bytes"], 16)
+                for opts in ([], ["--speed"]):
+                    p = self.cli("run", self.file, *opts, "--", "4294967297")
+                    self.assertEqual(p.stdout.splitlines(), [b"17", str(expected).encode()])
+        self.put("""agent a(n:u64)capacity 1{
+            print(n);if n==1{let high=4294967296;send(a,high);}
+        }fn main(){let low=1;send(a,low);assert(drain(2));}""")
+        self.assertEqual(self.cli("run", self.file).stdout.splitlines(), [b"1", b"4294967296"])
+        self.assertEqual(json.loads(self.cli("check", self.file, "--resources").stdout)["payload_bytes"], 8)
+
     def test_batch_drain(self):
         s = """agent tick(n:u64) capacity 5 {write(n);}
             fn main(){

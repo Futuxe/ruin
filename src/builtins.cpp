@@ -253,7 +253,8 @@ Value Lower::agent_call(const Node &n) {
     if (live.count(current->name.text)) {
         if (current->agent()) forwards = true;
         auto &bound = max_payload[id];
-        auto limit = unsigned_bound(n.args[1]);
+        auto limit = found->second->params[0].type == Type::number
+                       ? unsigned_bound(n.args[1]) : UINT64_MAX;
         if (limit > bound) bound = limit;
     }
     string push = "push_" + id + "(" + v + ")";

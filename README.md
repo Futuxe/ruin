@@ -52,6 +52,7 @@ Read the [desktop and scan measurements](bench/desktop.md) for startup, CPU, pea
 ## What's new in 0.5.1
 
 - `--speed` keeps [short arithmetic maps](docs/data.md#parallel-processing) on the caller. Rebuild applications to pick up the scheduling change.
+- [Agent messages](docs/agents.md#storage) retain compact storage through immutable variables and bounded loop indices. Check `payload_bytes` with `ruin check FILE.rj --resources`.
 
 ## Introduced in 0.5
 

@@ -39,12 +39,18 @@ void Lower::mark_reachable() {
     }
 }
 
-// Called only after checking a send. Every reachable producer contributes a
-// bound, even inside a handler or a failed try_send. An unknown value always
-// widens the entire mailbox. Do not assume wrapping +, -, or * preserve ranges.
+// Inspect only type-checked u64 expressions. Immutable aliases inherit the
+// bound at their definition. Mutable bindings, arbitrary calls and wrapping
+// arithmetic remain unknown. The analysis never re-evaluates an expression.
 uint64_t Lower::unsigned_bound(const Node &v) {
     if (v.op == Op::value && v.tok.kind == Kind::number) return number(v.tok);
+    if (v.op == Op::value && v.tok.kind == Kind::word) return lookup(v.tok).max_value;
     if (v.op == Op::call && v.tok.text == "read_byte") return 256; // includes EOF
+    if (v.op == Op::call && (v.tok.text == "len" || v.tok.text == "read_into")) {
+        const auto &arg = v.args[0];
+        if (arg.op == Op::value && arg.tok.kind == Kind::word)
+            return lookup(arg.tok).max_count;
+    }
     if (v.op == Op::index && lookup(v.tok).value.type == Type::bytes) return UINT8_MAX;
     if (v.op == Op::binary && v.tok.text == "%" && v.args[1].tok.kind == Kind::number)
         return number(v.args[1].tok) - 1; // zero traps before the send
