@@ -76,7 +76,7 @@ def run(app, db, check):
         if check:
             frames["loaded"] = frame(window)
         before = cpu()
-        xdo("type", "--delay", "3", DRAFT)
+        xdo("type", "--delay", "12", DRAFT)
         settle(cpu)
         results["type_ms"] = round((cpu() - before) / 1e6, 3)
         if check:
@@ -99,6 +99,7 @@ def run(app, db, check):
             frames["empty"] = frame(window)
         xdo("key", "ctrl+1")
         expect("General", len(MESSAGES))
+        settle(cpu)
         xdo("key", "Return")
         expect("General", len(MESSAGES) + 1)
         settle(cpu)
@@ -113,8 +114,9 @@ def run(app, db, check):
             p.kill()
             p.wait()
     with closing(sqlite3.connect(db)) as con:
-        assert con.execute("SELECT room,body FROM relay ORDER BY id").fetchall() == [
-            (0, body) for body in MESSAGES + [DRAFT]]
+        rows = con.execute("SELECT room,body FROM relay ORDER BY id").fetchall()
+        assert rows[:-1] == [(0, body) for body in MESSAGES], (app, db, len(rows))
+        assert rows[-1] == (0, DRAFT), (app, db, rows[-1], DRAFT)
     return results, frames
 
 
