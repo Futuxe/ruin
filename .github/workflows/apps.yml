@@ -7,6 +7,7 @@ on:
       - 'apps/**'
       - 'bench/scaling.py'
       - 'bench/history.py'
+      - 'bench/relay.py'
       - 'bench/map.rj'
       - 'bench/compare/map.rs'
       - 'src/**'
@@ -16,6 +17,7 @@ on:
       - 'apps/**'
       - 'bench/scaling.py'
       - 'bench/history.py'
+      - 'bench/relay.py'
       - 'bench/map.rj'
       - 'bench/compare/map.rs'
       - 'src/**'
@@ -33,9 +35,10 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+          fetch-depth: 0
       - run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends libcurl4-openssl-dev libsdl2-dev libsdl2-ttf-dev libgl1-mesa-dri fonts-dejavu-core libxft-dev libx11-dev libgtk-3-dev libsqlite3-dev xvfb xauth xdotool libgstreamer1.0-dev gstreamer1.0-plugins-base gstreamer1.0-plugins-good
+          sudo apt-get install -y --no-install-recommends libcurl4-openssl-dev libsdl2-dev libsdl2-ttf-dev libgl1-mesa-dri fonts-dejavu-core libxft-dev libx11-dev libgtk-3-dev libsqlite3-dev xvfb xauth xdotool x11-apps libgstreamer1.0-dev gstreamer1.0-plugins-base gstreamer1.0-plugins-good
       - run: make -j2
       - name: Check HTTP success, capacity limits and error paths on loopback
         run: |
@@ -57,6 +60,17 @@ jobs:
           xvfb-run -a python3 apps/test_relay.py --light
           python3 apps/build.py relay-gpu
           SDL_VIDEODRIVER=x11 SDL_RENDER_DRIVER=opengl LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a python3 apps/test_relay.py --gpu
+      - name: Compare Relay frames and process costs against 0.5.1
+        env:
+          SDL_VIDEODRIVER: x11
+          SDL_RENDER_DRIVER: opengl
+          LIBGL_ALWAYS_SOFTWARE: "1"
+        run: |
+          mkdir -p build/relay-old
+          git archive e49ef706df5206ba77294b435ec8d4e41c11c6a3 apps | tar -xf - -C build/relay-old
+          cp ruin build/relay-old/
+          (cd build/relay-old && python3 apps/build.py relay-light && python3 apps/build.py relay-gpu)
+          xvfb-run -a python3 -m bench.relay --before build/relay-old/build
       - name: Test silent local audio decoding, playback controls and playlist transitions
         run: |
           python3 apps/build.py player

@@ -1,0 +1,154 @@
+"""Measure and check Relay on a private 24-bit Xvfb display. Run as a module."""
+import argparse
+from contextlib import closing
+import ctypes
+import hashlib
+import json
+from pathlib import Path
+import platform
+import sqlite3
+import statistics
+import struct
+import subprocess as sp
+import tempfile
+import time
+
+from apps.test_relay import ROOT, focused_window, memory, xdo
+
+DRAFT = "the quick brown fox jumps over the lazy dog " * 2
+# The last scalar in the preview straddles the 256-byte boundary.
+MESSAGES = [f"{i:02} " + "café example " * 18 + "界" + " large message " * 119 for i in range(79)]
+
+
+def process_clock(pid):
+    clock = ctypes.c_int()
+    error = ctypes.CDLL(None).clock_getcpuclockid(pid, ctypes.byref(clock))
+    if error:
+        raise OSError(error, "clock_getcpuclockid")
+    return lambda: time.clock_gettime_ns(clock.value)
+
+
+def settle(cpu):
+    # Title changes can precede a paint. Give the client time to drain its queue.
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        start = cpu()
+        time.sleep(.08)
+        if cpu() - start < 1_000_000:
+            return
+    raise TimeoutError("Relay did not settle")
+
+
+def usage(pid, prefix):
+    lines = Path(f"/proc/{pid}/smaps_rollup").read_text().splitlines()[1:]
+    kb = {line.split(":")[0]: int(line.split()[1]) for line in lines}
+    return {f"{prefix}_rss_kib": kb["Rss"],
+            f"{prefix}_private_kib": kb["Private_Clean"] + kb["Private_Dirty"]}
+
+
+def frame(window):
+    dump = sp.check_output(["xwd", "-silent", "-id", window], timeout=5)
+    header = struct.unpack_from(">25I", dump)
+    assert header[1:4] == (7, 2, 24) and header[11] == 32
+    # Ignore window metadata, color table and unused high byte of each pixel.
+    data = dump[-header[12] * header[5]:]
+    return hashlib.sha256(data[0::4] + data[1::4] + data[2::4]).hexdigest()
+
+
+def run(app, db, check):
+    with closing(sqlite3.connect(db)) as con, con:
+        con.execute("CREATE TABLE relay(id INTEGER PRIMARY KEY, room INTEGER NOT NULL, body TEXT NOT NULL)")
+        con.executemany("INSERT INTO relay(room,body) VALUES(0,?)", [(m,) for m in MESSAGES])
+    frames = {}
+    start = time.monotonic()
+    p = sp.Popen([app, db])
+    try:
+        window, expect = focused_window(p)
+        expect("General", len(MESSAGES))
+        results = dict(visible_ms=round((time.monotonic() - start) * 1000, 3))
+        cpu = process_clock(p.pid)
+        xdo("mousemove", "--window", window, "430", "285")
+        settle(cpu)
+        results.update(usage(p.pid, "loaded"))
+        before = cpu()
+        time.sleep(1)
+        results["idle_ms"] = round((cpu() - before) / 1e6, 3)
+        if check:
+            frames["loaded"] = frame(window)
+        before = cpu()
+        xdo("type", "--delay", "3", DRAFT)
+        settle(cpu)
+        results["type_ms"] = round((cpu() - before) / 1e6, 3)
+        if check:
+            frames["draft"] = frame(window)
+        before = cpu()
+        xdo("click", "--repeat", "18", "--delay", "8", "5")
+        settle(cpu)
+        results["scroll_ms"] = round((cpu() - before) / 1e6, 3)
+        if check:
+            frames["scroll"] = frame(window)
+            for w, h in [("1080", "750"), ("720", "460")]:
+                xdo("windowsize", "--sync", window, w, h)
+                settle(cpu)
+                frames[w] = frame(window)
+        xdo("key", "ctrl+2")
+        expect("Ideas", 0)
+        settle(cpu)
+        results.update(usage(p.pid, "empty"))
+        if check:
+            frames["empty"] = frame(window)
+        xdo("key", "ctrl+1")
+        expect("General", len(MESSAGES))
+        xdo("key", "Return")
+        expect("General", len(MESSAGES) + 1)
+        settle(cpu)
+        if check:
+            frames["posted"] = frame(window)
+            assert len(set(frames.values())) == len(frames), frames
+        results["peak_kib"] = memory(p.pid)
+        xdo("key", "ctrl+q")
+        assert p.wait(timeout=5) == 0
+    finally:
+        if p.poll() is None:
+            p.kill()
+            p.wait()
+    with closing(sqlite3.connect(db)) as con:
+        assert con.execute("SELECT room,body FROM relay ORDER BY id").fetchall() == [
+            (0, body) for body in MESSAGES + [DRAFT]]
+    return results, frames
+
+
+def compare(name, builds, repeats):
+    samples = {key: [] for key in builds}
+    expected = None
+    with tempfile.TemporaryDirectory() as work:
+        for i in range(repeats + 1):
+            order = list(builds) if i % 2 == 0 else list(reversed(builds))
+            for key in order:
+                row, frames = run(builds[key] / name, Path(work) / f"{key}-{i}.db", i == 0)
+                if i:
+                    samples[key].append(row)
+                elif expected is None:
+                    expected = frames
+                else:
+                    for state in expected:
+                        assert frames[state] == expected[state], (name, state, frames, expected)
+    for key, rows in samples.items():
+        medians = {k: statistics.median(r[k] for r in rows) for k in rows[0]}
+        print("RENDER", json.dumps(dict(app=name, build=key, frames=expected,
+              binary_bytes=(builds[key] / name).stat().st_size, medians=medians, samples=rows)), flush=True)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--before", type=Path, help="directory with reference executables")
+    parser.add_argument("--repeats", type=int, default=5)
+    args = parser.parse_args()
+    if args.repeats < 1:
+        parser.error("repeats must be positive")
+    builds = {"before": args.before} if args.before else {}
+    builds["current"] = ROOT / "build"
+    print("RENDER_HOST", platform.platform(), platform.python_version(),
+          next(l for l in Path("/proc/cpuinfo").read_text().splitlines() if l.startswith("model name")))
+    for name in ("relay-light", "relay-gpu"):
+        compare(name, builds, args.repeats)

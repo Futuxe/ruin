@@ -27,30 +27,36 @@ def memory(pid):
     return int(next(line.split()[1] for line in fields if line.startswith("VmHWM:")))
 
 
+def focused_window(process):
+    start = time.monotonic()
+    while True:
+        result = sp.run(["xdotool", "search", "--onlyvisible", "--name", "^Relay"],
+                        stdout=sp.PIPE, text=True, timeout=5)
+        if result.stdout.strip():
+            window = result.stdout.splitlines()[0]
+            break
+        if process.poll() is not None or time.monotonic() - start > 10:
+            raise RuntimeError("no Relay window")
+        time.sleep(.005)
+    xdo("windowfocus", "--sync", window)
+
+    def expect(channel, count):
+        stop = time.monotonic() + 5
+        while time.monotonic() < stop:
+            title = xdo("getwindowname", window)
+            if title.split() == ["Relay", "/", channel, "/", str(count)]:
+                return
+            time.sleep(.025)
+        raise AssertionError((channel, count, title))
+
+    return window, expect
+
+
 def run(app, database, exercise):
     start = time.monotonic()
     process = sp.Popen([app, database])
     try:
-        while True:
-            result = sp.run(["xdotool", "search", "--onlyvisible", "--name", "^Relay"],
-                            stdout=sp.PIPE, text=True, timeout=5)
-            if result.stdout.strip():
-                window = result.stdout.splitlines()[0]
-                break
-            if process.poll() is not None or time.monotonic() - start > 10:
-                raise RuntimeError("no Relay window")
-            time.sleep(.005)
-        xdo("windowfocus", "--sync", window)
-
-        def expect(channel, count):
-            stop = time.monotonic() + 5
-            while time.monotonic() < stop:
-                title = xdo("getwindowname", window)
-                if title.split() == ["Relay", "/", channel, "/", str(count)]:
-                    return
-                time.sleep(.025)
-            raise AssertionError((channel, count, title))
-
+        window, expect = focused_window(process)
         expect("General", 0 if exercise else 2)
         visible = 1000 * (time.monotonic() - start)
         if exercise:
