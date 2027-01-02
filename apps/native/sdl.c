@@ -11,7 +11,7 @@ enum { ROWS = 32, FIXED = 10, PREVIEW = 256 };
 static SDL_Window *window;
 static SDL_Renderer *renderer;
 static TTF_Font *font;
-static int width, height, used, scroll;
+static int width, height, used, scroll, scroll_max;
 static char room[64], names[3][64], note[256], rows[80][PREVIEW+1], message[2049], query[513];
 static bool filtering, visible;
 
@@ -134,7 +134,8 @@ static void paint(void) {
     int lines = (h - 180) / 42;
     if (lines > ROWS) lines = ROWS;
     if (lines < 1) lines = 1;
-    if (scroll > used - lines) scroll = used - lines;
+    scroll_max = used > lines ? used - lines : 0;
+    if (scroll > scroll_max) scroll = scroll_max;
     if (scroll < 0) scroll = 0;
     box(0, 0, w, h, 0x151e2a);
     box(0, 0, 188, h, INK);
@@ -213,10 +214,14 @@ void rj_native_reset_entry(void) {
     filtering = false;
 }
 
+// A printable key is followed by SDL_TEXTINPUT. Only the latter changes
+// the draft. Reserve non-negative results for the Ruin event loop.
+enum { UNCHANGED = -2, REPAINT = -1 };
+
 static int keydown(SDL_Keysym key) {
     if (key.mod & (KMOD_CTRL | KMOD_GUI)) {
         if (key.sym == SDLK_q) return 0;
-        if (key.sym == SDLK_f) filtering = true;
+        if (key.sym == SDLK_f && !filtering) { filtering = true; return REPAINT; }
         if (key.sym >= SDLK_1 && key.sym <= SDLK_3) {
             filtering = false;
             return 3 + (key.sym - SDLK_1);
@@ -225,7 +230,10 @@ static int keydown(SDL_Keysym key) {
         query[0] = 0;
         filtering = false;
         return 2;
-    } else if (key.sym == SDLK_TAB) filtering = !filtering;
+    } else if (key.sym == SDLK_TAB) {
+        filtering = !filtering;
+        return REPAINT;
+    }
     else if (key.sym == SDLK_RETURN || key.sym == SDLK_KP_ENTER) return filtering ? 2 : 1;
     else if (key.sym == SDLK_BACKSPACE) {
         char *s = filtering ? query : message;
@@ -233,17 +241,17 @@ static int keydown(SDL_Keysym key) {
         if (n) {
             do { --n; } while (n && (s[n] & 0xc0) == 0x80);
             s[n] = 0;
-            if (filtering) return 2;
+            return filtering ? 2 : REPAINT;
         }
     }
-    return -1;
+    return UNCHANGED;
 }
 
 uint64_t rj_native_wait_event(void) {
     paint();
     SDL_Event e;
     while (SDL_WaitEvent(&e)) {
-        int result = -1;
+        int result = REPAINT;
         switch (e.type) {
         case SDL_QUIT: result = 0; break;
         case SDL_RENDER_DEVICE_RESET: discard(); break;
@@ -252,17 +260,22 @@ uint64_t rj_native_wait_event(void) {
             else if (e.window.event != SDL_WINDOWEVENT_EXPOSED &&
                      e.window.event != SDL_WINDOWEVENT_SIZE_CHANGED) continue;
             break;
-        case SDL_KEYDOWN: result = keydown(e.key.keysym); break;
+        case SDL_KEYDOWN:
+            result = keydown(e.key.keysym);
+            if (result == UNCHANGED) continue;
+            break;
         case SDL_TEXTINPUT: {
             char *s = filtering ? query : message;
             size_t n = strlen(s), extra = strlen(e.text.text);
-            if (n + extra >= (filtering ? sizeof query : sizeof message)) continue;
+            if (!extra || n + extra >= (filtering ? sizeof query : sizeof message)) continue;
             memcpy(s+n, e.text.text, extra+1);
             if (filtering) result = 2;
             break;
         }
         case SDL_MOUSEWHEEL:
-            if (e.wheel.y) scroll += e.wheel.y > 0 ? -3 : 3;
+            if (e.wheel.y > 0 && scroll > 0) scroll -= 3;
+            else if (e.wheel.y < 0 && scroll < scroll_max) scroll += 3;
+            else continue;
             break;
         case SDL_MOUSEBUTTONDOWN: {
             if (e.button.button != SDL_BUTTON_LEFT) continue;
@@ -272,7 +285,11 @@ uint64_t rj_native_wait_event(void) {
                 result = 3 + (y-104)/48;
             } else if (x >= width-112 && x < width-24 && y >= height-68 && y < height-22)
                 result = 1;
-            else filtering = y < 65 && x >= width-282;
+            else {
+                bool search = y < 65 && x >= width-282;
+                if (search == filtering) continue;
+                filtering = search;
+            }
             break;
         }
         default: continue;

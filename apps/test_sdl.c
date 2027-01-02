@@ -17,6 +17,14 @@ static void check_visible(int first, int count) {
 }
 
 int main(void) {
+    assert(keydown((SDL_Keysym){.sym = SDLK_a}) == UNCHANGED);
+    assert(keydown((SDL_Keysym){.sym = SDLK_BACKSPACE}) == UNCHANGED);
+    assert(keydown((SDL_Keysym){.sym = SDLK_TAB}) == REPAINT && filtering);
+    assert(keydown((SDL_Keysym){.sym = SDLK_f, .mod = KMOD_CTRL}) == UNCHANGED);
+    assert(keydown((SDL_Keysym){.sym = SDLK_ESCAPE}) == 2 && !filtering);
+    strcpy(message, "a\xc3\xa9");
+    assert(keydown((SDL_Keysym){.sym = SDLK_BACKSPACE}) == REPAINT && !strcmp(message, "a"));
+    rj_native_reset_entry();
     uint8_t input[2049];
     memset(input, 'W', sizeof input);
     assert(!rj_native_add_row(input, 2047, 2048));
