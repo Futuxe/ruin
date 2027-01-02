@@ -18,7 +18,9 @@ def compare(old, new, tmp):
         report[tag] = version([compiler, "--version"])
         for name in ("start", "start_agent", "direct", "queued"):
             cases[f"{tag}/{name}/check"] = [compiler, "check", f"bench/{name}.rj"]
-        cases[f"{tag}/start/build"] = [compiler, "build", "bench/start.rj", "--force", "-o", tmp / tag]
+        for name in ("start", "start_agent"):
+            cases[f"{tag}/{name}/build"] = [compiler, "build", f"bench/{name}.rj",
+                                            "--force", "-o", tmp / (tag + name)]
     order = list(cases)
     rng = random.Random(127)
     for rep in range(52):
@@ -30,7 +32,9 @@ def compare(old, new, tmp):
             if rep:
                 report["samples_ms"].setdefault(tag, []).append(elapsed)
     report["median_ms"] = {k: median(v) for k, v in report["samples_ms"].items()}
-    report["identical_start_binary"] = (tmp / "old").read_bytes() == (tmp / "new").read_bytes()
+    for name in ("start", "start_agent"):
+        report[f"identical_{name}_binary"] = ((tmp / ("old" + name)).read_bytes() ==
+                                              (tmp / ("new" + name)).read_bytes())
     return report
 
 

@@ -53,6 +53,9 @@ Read the [desktop and scan measurements](bench/desktop.md) for startup, CPU, pea
 
 - `--speed` keeps [short arithmetic maps](docs/data.md#parallel-processing) on the caller. Rebuild applications to pick up the scheduling change.
 - [Agent messages](docs/agents.md#storage) retain compact storage through immutable variables and bounded loop indices. Check `payload_bytes` with `ruin check FILE.rj --resources`.
+- The compiler avoids temporary allocations for punctuation and writes fixed-width escapes for international text directly into the generated C.
+
+See [0.5.1 benchmarks and regression checks](bench/tuning.md) for before-and-after measurements and limitations.
 
 ## Introduced in 0.5
 

@@ -1,6 +1,8 @@
 # Reproducing Ruin measurements
 
-Start with the [0.5 report](features.md) for SIMD, allocation, thread reuse, TCP overlap, renderer costs and incremental builds.
+See the [0.5.1 measurements](tuning.md) for small maps, agent memory, lexer allocations and multilingual source code.
+
+See the [0.5 report](features.md) for SIMD, allocation, thread reuse, TCP overlap, renderer costs and incremental builds.
 
 See the [0.4 performance audit](optimization.md) for before-and-after builds, test counts, repeat samples and regression alerts. The [application results](scaling.md) cover parallel map, HTTP, SQLite, Rust and Blood.
 

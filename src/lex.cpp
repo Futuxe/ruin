@@ -1,5 +1,6 @@
 #include "ruin.hpp"
 #include <cstdio>
+#include <string_view>
 
 namespace rj {
 static bool alpha(char c) {
@@ -9,16 +10,21 @@ static bool digit(char c) { return c >= '0' && c <= '9'; }
 
 // Encode user bytes independently of the C source character set and trigraphs.
 string cstr(const string &value) {
-    string out = "\"";
+    string out;
+    out.reserve(value.size() + 2);
+    out += '"';
     for (unsigned char c : value) {
         if (c >= 32 && c <= 126 && c != '"' && c != '\\' && c != '?') out += c;
         else {
-            char buf[5];
-            std::snprintf(buf, sizeof buf, "\\%03o", c);
-            out += buf;
+            // Exactly three octal digits keep a following digit separate.
+            out += '\\';
+            out += char('0' + (c >> 6));
+            out += char('0' + ((c >> 3) & 7));
+            out += char('0' + (c & 7));
         }
     }
-    return out + '"';
+    out += '"';
+    return out;
 }
 
 string json(const string &value) {
@@ -56,6 +62,9 @@ static void validate(const string &s, size_t file) {
 }
 
 Tokens lex(const string &s, size_t file) {
+    constexpr std::string_view escapes = "nrt\"\\";
+    constexpr std::string_view symbols = "(){}[],;:.+-*/%!=<>";
+    constexpr std::string_view comparisons = "!=<>";
     validate(s, file);
     Tokens out;
     size_t i = 0;
@@ -93,7 +102,7 @@ Tokens lex(const string &s, size_t file) {
                 if (s[i] == '\r' || s[i] == '\n' || !s[i])
                     fail(at, "E101", "expected closing quote before end of line");
                 if (take() == '\\') {
-                    if (i == s.size() || string("nrt\"\\").find(s[i]) == string::npos)
+                    if (i == s.size() || escapes.find(s[i]) == std::string_view::npos)
                         fail(pos, "E102", "invalid escape, use n, r, t, quote or backslash");
                     take();
                 }
@@ -102,10 +111,10 @@ Tokens lex(const string &s, size_t file) {
             take();
             kind = Kind::literal;
         } else {
-            if (string("(){}[],;:.+-*/%!=<>").find(c) == string::npos &&
+            if (symbols.find(c) == std::string_view::npos &&
                 !((c == '&' || c == '|') && s[i] == c))
                 fail(at, "E100", "unexpected byte in source");
-            if ((s[i] == '=' && string("!=<>").find(c) != string::npos) ||
+            if ((s[i] == '=' && comparisons.find(c) != std::string_view::npos) ||
                 (c == '-' && s[i] == '>') || ((c == '&' || c == '|') && s[i] == c)) take();
             kind = Kind::symbol;
         }

@@ -876,6 +876,20 @@ class Ruin(unittest.TestCase):
         }'''
         self.assertEqual(self.output(s, "a"), 'żółw\t??/\n"\\\n2\n')
 
+    def test_emitted_string_bytes(self):
+        # Include every nonzero ASCII value, UTF-8 boundaries, trigraphs
+        # and digits immediately after bytes escaped in the generated C.
+        text = "".join(map(chr, range(1, 128))) + "??/7\\123\"0ż9日本語🎧"
+        text += "".join(map(chr, [128, 2047, 2048, 0xd7ff, 0xe000, 65535, 65536, 0x10ffff]))
+        literal = text.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n").replace("\r", "\\r")
+        self.put('fn main(){bytes a[512];let n=put_str(a,0,"' + literal + '");write_from(a,n);}')
+        raw = text.encode("utf-8")
+        escaped = "".join(chr(c) if 32 <= c <= 126 and c not in b'?"\\' else f"\\{c:03o}" for c in raw)
+        c = self.cli("build", self.file, "--emit-c").stdout
+        self.assertIn(('"' + escaped + '"').encode("ascii"), c)
+        for opts in ([], ["--speed"]):
+            self.assertEqual(self.cli("run", self.file, *opts).stdout, raw)
+
     def test_argument_boundaries(self):
         s = """fn main() {
             print(argc()); print(arg(0)); print(arg(1)); print(arg(2)); print(arg(3));
@@ -888,6 +902,17 @@ class Ruin(unittest.TestCase):
         self.assertEqual((e["line"], e["column"]), (2, 11))
         e = self.cli("check", self.file, status=1)
         self.assertIn(b":2:11: error[E100]", e.stderr)
+
+    def test_symbol_and_escape_boundaries(self):
+        for invalid in ("&", "|", "&&&", "|||", "#", "@", "~", "?", "^", "`"):
+            with self.subTest(invalid=invalid):
+                self.error("fn main(){let result=true" + invalid + "false;}", "E100")
+        for invalid in ("q", "0", "b", "u", "x", "?"):
+            with self.subTest(escape=invalid):
+                self.error('fn main(){write("\\' + invalid + '");}', "E102")
+        self.assertEqual(self.output("""fn f(n:u64)->bool{
+            return n<=1||n>=4&&n!=6&&n==5;
+        }fn main(){for i in 0..7{write(f(i));}}"""), "truetruefalsefalsefalsetruefalse")
 
     def test_lex_and_parse_errors(self):
         for s, code in [

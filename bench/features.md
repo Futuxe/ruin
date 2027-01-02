@@ -1,5 +1,7 @@
 # Ruin 0.5 measurements
 
+These results use 0.5.0. For the original worker comparison run `features.py` at [f70d4da](https://github.com/Futuxe/ruin/tree/f70d4da6dd83919e0fbd2fab6c6fef96e423d643). The [0.5.1 report](tuning.md) explains the updated scheduling and separates the threaded control from the short map.
+
 The [0.4.0 baseline](https://github.com/Futuxe/ruin/commit/267560caa9d06cb41ce4748073de7d59d1efa4ea) precedes the [runtime changes](https://github.com/Futuxe/ruin/commit/ce64774baa67b8d91d0b6c300dbd519b5530a803), [native adapters](https://github.com/Futuxe/ruin/commit/384b1887b6399664e90b629a1b664995c7016306) and [incremental compiler](https://github.com/Futuxe/ruin/commit/ac9679aafb3fec6358a250dc9498cb56f04bb8e4). The [design](../docs/0.5-design.md) explains the choices. Results are medians on shared hosts. Timing varied significantly between runs. Keep comparisons within a run.
 
 ## Generated applications
